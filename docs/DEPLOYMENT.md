@@ -80,3 +80,24 @@ Before deploying Multi-Provider BYOK and Firestore profile metadata to productio
 - **Data Storage:** Recipes, meal plans, ratings, and preferences are stored in your private Google Drive (`Automated_Meal_Planner_DB.json`). Your display profile metadata, login timestamps, and optional personal AI API key (encrypted at rest using AES-256-GCM) are stored in an isolated per-user record in Google Cloud Firestore.
 - **Multi-Provider BYOK AI:** You may use the rate-limited shared Google Gemini starter key or supply your own API key from **Google Gemini**, **OpenAI**, or **Anthropic**. Only culinary planning inputs (dietary constraints, allergies, diner count, and requested dishes) are transmitted to your selected provider.
 - **Export & Deletion:** You can download a complete JSON archive of your data (**Export My Data**) or permanently delete your account, encrypted API key, and Drive database (**Delete My Account**) at any time from **Profile & Settings**.
+
+---
+
+## 6. Tier A CI/CD Setup (Phase 5 — Dev Portal → `APPROVE` → Prod)
+
+Once `.\scripts\setup-gcp-infra.ps1` has completed, enable keyless GitHub Actions CI/CD:
+
+1. **Provision Workload Identity Federation & `github-deployer` SA:**
+   ```powershell
+   .\scripts\setup-gcp-cicd.ps1 -GitHubRepo "philperrin/<your-repo-name>"
+   ```
+2. **Add GitHub Repository Secrets & Variables** printed by the script (`GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOYER_SERVICE_ACCOUNT`, `GCP_RUNTIME_SERVICE_ACCOUNT`, `GOOGLE_CLIENT_ID`, `DEV_APP_ORIGIN`, `PROD_APP_ORIGIN`, `DEV_GOOGLE_REDIRECT_URI`, `PROD_GOOGLE_REDIRECT_URI`).
+3. **Add Dev Redirect URI & DNS:**
+   - In Google Auth Platform (same project `meal-planning-app-507921`), add Authorized Redirect URI: `https://dev-mealplanner.milehighdataviz.com/auth/callback`.
+   - In Squarespace DNS, add `CNAME` `dev-mealplanner` → `ghs.googlehosted.com` and map `dev-mealplanner.milehighdataviz.com` to Cloud Run service `meal-planning-app-dev`.
+4. **Release Workflow:**
+   - Pull requests run `.github/workflows/ci.yml` (`build`, `typecheck`, `test`, Docker check).
+   - Pushing to `main` runs `.github/workflows/deploy-dev.yml`, publishing an immutable SHA-pinned Node 24 container digest to `meal-planning-app-dev` (`dev_users` collection).
+   - After reviewing on `https://dev-mealplanner.milehighdataviz.com`, run **Actions → CD — Promote Dev to Production** and type **`APPROVE`** to promote the exact tested digest to `meal-planning-app` (`users` collection).
+
+> **Zero-Downtime User Migration:** Existing users' `Automated_Meal_Planner_DB.json` recipes, preferences, and active meal plans are imported automatically and non-destructively into Cloud Firestore on their first login after cutover, while keeping their original Drive file intact as backup. And any BYOK keys encrypted in Phase 2 decrypt seamlessly via the identical `v1:` AES-256-GCM wire format.

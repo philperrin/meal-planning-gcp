@@ -1,3 +1,9 @@
+# Node / TypeScript
+node_modules/
+shared/dist/
+server/dist/
+client/dist/
+
 # Python
 __pycache__/
 *.py[cod]

@@ -30,31 +30,29 @@ See **[docs/DOCS.md](docs/DOCS.md)** for the full documentation index:
 
 ---
 
-## Local Development
+## Local Development (Canonical Stack — React 19 + Node 24 + TypeScript)
 
-### 1. Virtual Environment & Dependencies
+### 1. Install Dependencies & Configure `.env`
 ```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
-
-### 2. Configure `.env`
-```powershell
+npm install
 Copy-Item .env.example .env
 ```
-For offline localhost UI development without live Google OAuth credentials, set `APP_ENV=local`, `STORAGE_MODE=local`, `DATA_STORE=local`, and `DEV_MOCK_AUTH=true`.
+For offline localhost UI development without live Google OAuth credentials, set `APP_ENV=local`, `DATA_STORE=local`, and `DEV_MOCK_AUTH=true`.
 
-### 3. Run Automated Tests
+### 2. Run Dev Servers (Vite HMR + Express API)
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v
+npm run dev
+```
+Visit `http://localhost:5173` (proxied to API on `http://localhost:8080`).
+
+### 3. Typecheck, Test & Build
+```powershell
+npm run build
+npm run typecheck
+npm test
 ```
 
-### 4. Start Local Server
-```powershell
-.\.venv\Scripts\python.exe app.py
-```
-Visit `http://localhost:8080`.
+*(Note: Legacy Python/Flask runtime tests can still be executed via `.\.venv\Scripts\python.exe -m pytest -v` until archived after Production cutover.)*
 
 ---
 

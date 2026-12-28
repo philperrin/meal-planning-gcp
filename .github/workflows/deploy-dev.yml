@@ -1,0 +1,133 @@
+name: CD — Publish to Dev Portal
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-dev-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: meal-planning-app-507921
+  GCP_REGION: us-central1
+  AR_REPO: meal-planning-app
+  IMAGE_NAME: app
+  DEV_SERVICE: meal-planning-app-dev
+
+jobs:
+  build-and-deploy-dev:
+    name: Validate, Build & Publish to Dev Portal
+    runs-on: ubuntu-latest
+    environment:
+      name: dev
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build all workspaces
+        run: npm run build
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push immutable container image
+        id: push
+        run: |
+          BASE_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}"
+          SHA_TAG="${BASE_IMAGE}:${GITHUB_SHA}"
+          DEV_TAG="${BASE_IMAGE}:dev-latest"
+
+          docker build --tag "${SHA_TAG}" --tag "${DEV_TAG}" .
+          docker push "${SHA_TAG}"
+          docker push "${DEV_TAG}"
+
+          DIGEST=$(gcloud artifacts docker images describe "${SHA_TAG}" --format='value(image_summary.digest)')
+          IMAGE_URI="${BASE_IMAGE}@${DIGEST}"
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy immutable image to Dev Cloud Run service
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.DEV_SERVICE }}
+          region: ${{ env.GCP_REGION }}
+          image: ${{ steps.push.outputs.image_uri }}
+          flags: >-
+            --allow-unauthenticated
+            --service-account=${{ secrets.GCP_RUNTIME_SERVICE_ACCOUNT }}
+            --min-instances=0
+            --max-instances=3
+            --memory=512Mi
+          env_vars: |
+            NODE_ENV=production
+            APP_ENV=dev
+            DATA_STORE=firestore
+            FIRESTORE_USERS_COLLECTION=dev_users
+            GCP_PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+            APP_ORIGIN=${{ vars.DEV_APP_ORIGIN || 'https://dev-mealplanner.milehighdataviz.com' }}
+            GOOGLE_CLIENT_ID=${{ vars.GOOGLE_CLIENT_ID }}
+            GOOGLE_REDIRECT_URI=${{ vars.DEV_GOOGLE_REDIRECT_URI || 'https://dev-mealplanner.milehighdataviz.com/auth/callback' }}
+            PRIVACY_POLICY_URL=${{ vars.PRIVACY_POLICY_URL || 'https://www.milehighdataviz.com/privacy' }}
+            TERMS_URL=${{ vars.TERMS_URL || 'https://www.milehighdataviz.com/terms' }}
+            GA_MEASUREMENT_ID=${{ vars.GA_MEASUREMENT_ID }}
+          secrets: |
+            GOOGLE_CLIENT_SECRET=google-oauth-client-secret:latest
+            SESSION_SECRET=session-secret:latest
+            ENCRYPTION_KEY=encryption-key:latest
+            GEMINI_API_KEY=gemini-starter-api-key:latest
+
+      - name: Smoke-test Dev Portal /api/health
+        run: |
+          DEV_URL="${{ steps.deploy.outputs.url }}"
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 "${DEV_URL}/api/health" | tee health_dev.json
+          grep -q '"status":"ok"' health_dev.json
+          grep -q '"appEnv":"dev"' health_dev.json
+
+      - name: Post Dev Review Summary
+        run: |
+          {
+            echo "## Dev Portal Ready for Review"
+            echo ""
+            echo "- **Dev Cloud Run URL:** ${{ steps.deploy.outputs.url }}"
+            echo "- **Dev Origin:** ${{ vars.DEV_APP_ORIGIN || 'https://dev-mealplanner.milehighdataviz.com' }}"
+            echo "- **Commit:** \`${{ steps.push.outputs.short_sha }}\`"
+            echo "- **Immutable Digest:** \`${{ steps.push.outputs.image_uri }}\`"
+            echo ""
+            echo "When ready, run **Actions → CD — Promote Dev to Production** and type \`APPROVE\`."
+          } >> "$GITHUB_STEP_SUMMARY"

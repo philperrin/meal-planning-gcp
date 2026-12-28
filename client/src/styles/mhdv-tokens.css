@@ -1,0 +1,69 @@
+/* ==========================================================================
+   Mile High Data Viz (MHDV) — Canonical Design System Tokens (v1.0)
+   Source of truth for all *.milehighdataviz.com web applications.
+   Compatible with Tailwind CSS v4 (@import "tailwindcss") and Vanilla CSS.
+   ========================================================================== */
+
+:root {
+  /* ---- Core Brand (Anchored to www.milehighdataviz.com #16445C) ---- */
+  --mhdv-brand: #16445c;
+  --mhdv-brand-hover: #0e2e3f;
+  --mhdv-brand-soft: #e8f0f4;
+  --mhdv-brand-fg: #ffffff;
+
+  /* ---- Secondary / AI Highlight Accent ---- */
+  --mhdv-accent: #c97b2b;
+  --mhdv-accent-hover: #a86420;
+  --mhdv-accent-soft: #fdf3e7;
+
+  /* ---- Light Workspace Surfaces ---- */
+  --mhdv-bg: #f6f8f9;
+  --mhdv-surface: #ffffff;
+  --mhdv-surface-muted: #eef2f5;
+  --mhdv-border: #dfe5e9;
+  --mhdv-border-strong: #c3cfd6;
+
+  /* ---- Typography Colors ---- */
+  --mhdv-text: #1a242b;
+  --mhdv-text-secondary: #4a5a66;
+  --mhdv-text-muted: #6e7e8a;
+
+  /* ---- Left Sidebar Shell (Dark MHDV Teal-Slate) ---- */
+  --mhdv-sidebar-bg: #0d2533;
+  --mhdv-sidebar-surface: #133447;
+  --mhdv-sidebar-active: #1e5b7a;
+  --mhdv-sidebar-border: #1b3f54;
+  --mhdv-sidebar-text: #e6eef2;
+  --mhdv-sidebar-muted: #9bb2c0;
+  --mhdv-sidebar-width: 264px;
+
+  /* ---- Semantic Status ---- */
+  --mhdv-success: #1f7a54;
+  --mhdv-success-soft: #e6f5ee;
+  --mhdv-warning: #b45309;
+  --mhdv-warning-soft: #fef3c7;
+  --mhdv-danger: #c0392b;
+  --mhdv-danger-soft: #fdecec;
+  --mhdv-info: #16445c;
+  --mhdv-info-soft: #e8f0f4;
+
+  /* ---- Typography ---- */
+  --mhdv-font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --mhdv-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --mhdv-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* ---- Radii ---- */
+  --mhdv-radius-sm: 6px;
+  --mhdv-radius-md: 10px;
+  --mhdv-radius-lg: 14px;
+  --mhdv-radius-pill: 9999px;
+
+  /* ---- Shadows ---- */
+  --mhdv-shadow-sm: 0 1px 3px rgba(13, 37, 51, 0.06), 0 1px 2px rgba(13, 37, 51, 0.04);
+  --mhdv-shadow-md: 0 6px 20px rgba(13, 37, 51, 0.10);
+  --mhdv-shadow-lg: 0 14px 36px rgba(13, 37, 51, 0.16);
+
+  /* ---- Focus Ring & Transitions ---- */
+  --mhdv-focus-ring: 0 0 0 3px rgba(22, 68, 92, 0.18);
+  --mhdv-transition: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}

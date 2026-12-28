@@ -1,0 +1,133 @@
+name: CD — Promote Dev to Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_image:
+        description: 'Image to promote ("current-dev" promotes the exact image running on Dev, or enter a full commit SHA)'
+        required: true
+        default: 'current-dev'
+      approval_confirmation:
+        description: 'Type APPROVE to confirm promotion of the reviewed Dev build to Production'
+        required: true
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: meal-planning-app-507921
+  GCP_REGION: us-central1
+  AR_REPO: meal-planning-app
+  IMAGE_NAME: app
+  DEV_SERVICE: meal-planning-app-dev
+  PROD_SERVICE: meal-planning-app
+
+jobs:
+  promote-to-prod:
+    name: Approve & Promote Reviewed Dev Image to Production
+    runs-on: ubuntu-latest
+    environment:
+      name: prod
+      url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - name: Verify explicit promotion approval
+        run: |
+          if [ "${{ inputs.approval_confirmation }}" != "APPROVE" ]; then
+            echo "::error::Promotion cancelled. Type APPROVE in approval_confirmation to deploy to Production."
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Resolve exact reviewed image digest from Dev
+        id: resolve
+        run: |
+          BASE_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}"
+          SOURCE="${{ inputs.source_image }}"
+
+          if [ "$SOURCE" = "current-dev" ] || [ -z "$SOURCE" ]; then
+            IMAGE_URI=$(gcloud run services describe "${DEV_SERVICE}" \
+              --project="${GCP_PROJECT_ID}" \
+              --region="${GCP_REGION}" \
+              --format='value(spec.template.spec.containers[0].image)')
+          else
+            DIGEST=$(gcloud artifacts docker images describe "${BASE_IMAGE}:${SOURCE}" \
+              --format='value(image_summary.digest)')
+            IMAGE_URI="${BASE_IMAGE}@${DIGEST}"
+          fi
+
+          if [ -z "$IMAGE_URI" ]; then
+            echo "::error::Could not resolve Dev image digest."
+            exit 1
+          fi
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+
+      - name: Tag promoted image as prod-latest
+        run: |
+          BASE_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}"
+          gcloud artifacts docker tags add \
+            "${{ steps.resolve.outputs.image_uri }}" \
+            "${BASE_IMAGE}:prod-latest"
+
+      - name: Deploy promoted image to Production Cloud Run service
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.PROD_SERVICE }}
+          region: ${{ env.GCP_REGION }}
+          image: ${{ steps.resolve.outputs.image_uri }}
+          flags: >-
+            --allow-unauthenticated
+            --service-account=${{ secrets.GCP_RUNTIME_SERVICE_ACCOUNT }}
+            --min-instances=0
+            --max-instances=10
+            --memory=512Mi
+          env_vars: |
+            NODE_ENV=production
+            APP_ENV=production
+            DATA_STORE=firestore
+            FIRESTORE_USERS_COLLECTION=users
+            GCP_PROJECT_ID=${{ env.GCP_PROJECT_ID }}
+            APP_ORIGIN=${{ vars.PROD_APP_ORIGIN || 'https://mealplanner.milehighdataviz.com' }}
+            GOOGLE_CLIENT_ID=${{ vars.GOOGLE_CLIENT_ID }}
+            GOOGLE_REDIRECT_URI=${{ vars.PROD_GOOGLE_REDIRECT_URI || 'https://mealplanner.milehighdataviz.com/auth/callback' }}
+            PRIVACY_POLICY_URL=${{ vars.PRIVACY_POLICY_URL || 'https://www.milehighdataviz.com/privacy' }}
+            TERMS_URL=${{ vars.TERMS_URL || 'https://www.milehighdataviz.com/terms' }}
+            GA_MEASUREMENT_ID=${{ vars.GA_MEASUREMENT_ID }}
+          secrets: |
+            GOOGLE_CLIENT_SECRET=google-oauth-client-secret:latest
+            SESSION_SECRET=session-secret:latest
+            ENCRYPTION_KEY=encryption-key:latest
+            GEMINI_API_KEY=gemini-starter-api-key:latest
+
+      - name: Smoke-test Production /api/health
+        run: |
+          PROD_URL="${{ steps.deploy.outputs.url }}"
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 "${PROD_URL}/api/health" | tee health_prod.json
+          grep -q '"status":"ok"' health_prod.json
+          grep -q '"appEnv":"production"' health_prod.json
+
+      - name: Post Production Release Summary
+        run: |
+          {
+            echo "## Production Promotion Complete"
+            echo ""
+            echo "- **Production URL:** ${{ vars.PROD_APP_ORIGIN || 'https://mealplanner.milehighdataviz.com' }}"
+            echo "- **Cloud Run URL:** ${{ steps.deploy.outputs.url }}"
+            echo "- **Promoted Image Digest:** \`${{ steps.resolve.outputs.image_uri }}\`"
+            echo "- **Approved By:** @${{ github.actor }}"
+          } >> "$GITHUB_STEP_SUMMARY"

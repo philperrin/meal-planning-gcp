@@ -1,0 +1,93 @@
+@import "tailwindcss";
+@import "./styles/mhdv-tokens.css";
+
+@layer base {
+  body {
+    font-family: var(--mhdv-font-sans);
+    background-color: var(--mhdv-bg);
+    color: var(--mhdv-text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--mhdv-font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--mhdv-font-mono);
+  }
+}
+
+.mhdv-card {
+  background-color: var(--mhdv-surface);
+  border: 1px solid var(--mhdv-border);
+  border-radius: var(--mhdv-radius-lg);
+  box-shadow: var(--mhdv-shadow-sm);
+}
+
+.mhdv-input {
+  min-height: 40px;
+  background-color: var(--mhdv-surface);
+  border: 1px solid var(--mhdv-border);
+  border-radius: var(--mhdv-radius-md);
+  color: var(--mhdv-text);
+  transition: border-color var(--mhdv-transition), box-shadow var(--mhdv-transition);
+}
+
+.mhdv-input::placeholder {
+  color: var(--mhdv-text-muted);
+}
+
+.mhdv-input:focus {
+  outline: none;
+  border-color: var(--mhdv-brand);
+  box-shadow: var(--mhdv-focus-ring);
+}
+
+.mhdv-btn-primary {
+  background-color: var(--mhdv-brand);
+  color: var(--mhdv-brand-fg);
+  border-radius: var(--mhdv-radius-md);
+  transition: background-color var(--mhdv-transition), opacity var(--mhdv-transition);
+}
+
+.mhdv-btn-primary:hover:not(:disabled) {
+  background-color: var(--mhdv-brand-hover);
+}
+
+.mhdv-btn-secondary {
+  background-color: var(--mhdv-surface);
+  color: var(--mhdv-text);
+  border: 1px solid var(--mhdv-border);
+  border-radius: var(--mhdv-radius-md);
+  transition: background-color var(--mhdv-transition), border-color var(--mhdv-transition);
+}
+
+.mhdv-btn-secondary:hover:not(:disabled) {
+  background-color: var(--mhdv-surface-muted);
+  border-color: var(--mhdv-border-strong);
+}
+
+.mhdv-btn-danger {
+  background-color: var(--mhdv-danger);
+  color: #ffffff;
+  border-radius: var(--mhdv-radius-md);
+  transition: opacity var(--mhdv-transition);
+}
+
+.mhdv-btn-danger:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.mhdv-btn-danger-outline {
+  background-color: var(--mhdv-danger-soft);
+  color: var(--mhdv-danger);
+  border: 1px solid rgba(192, 57, 43, 0.28);
+  border-radius: var(--mhdv-radius-md);
+  transition: background-color var(--mhdv-transition), border-color var(--mhdv-transition);
+}
+
+.mhdv-btn-danger-outline:hover:not(:disabled) {
+  background-color: #fadbd8;
+  border-color: rgba(192, 57, 43, 0.45);
+}

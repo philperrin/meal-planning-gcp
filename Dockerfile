@@ -1,32 +1,42 @@
-# Multi-stage lightweight Python container for Google Cloud Run
-FROM python:3.12-slim as base
+# Multi-stage Node 24 Dockerfile for Google Cloud Run (Project: meal-planning-app-507921)
+# Canonical MHDV Full-Stack TypeScript Container (React 19 + Node 24/Express + Firestore)
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PORT=8080 \
-    APP_HOME=/app
+FROM node:24-slim AS builder
+WORKDIR /app
 
-WORKDIR $APP_HOME
+COPY package.json package-lock.json ./
+COPY shared/package.json ./shared/
+COPY server/package.json ./server/
+COPY client/package.json ./client/
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+RUN npm ci
 
-# Install Python dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+COPY shared ./shared
+COPY server ./server
+COPY client ./client
 
-# Copy application source
-COPY . .
+RUN npm run build
 
-# Create non-root application user for container security
-RUN useradd -m -u 1000 appuser && chown -R appuser:appuser $APP_HOME
-USER appuser
+FROM node:24-slim AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=8080
+ENV DATA_STORE=firestore
+
+COPY package.json package-lock.json ./
+COPY shared/package.json ./shared/
+COPY server/package.json ./server/
+COPY client/package.json ./client/
+
+RUN npm ci --omit=dev --workspace=shared --workspace=server
+
+COPY --from=builder /app/shared/dist ./shared/dist
+COPY --from=builder /app/server/dist ./server/dist
+COPY --from=builder /app/client/dist ./client/dist
+
+# Non-root user for container hardening
+RUN chown -R node:node /app
+USER node
 
 EXPOSE 8080
-
-# Production WSGI server execution on Cloud Run
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "8", "--timeout", "0", "app:app"]
+CMD ["node", "server/dist/index.js"]
