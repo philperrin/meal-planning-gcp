@@ -163,12 +163,20 @@ def exchange_code_for_tokens(
         }
         session[SESSION_USER_KEY] = user_profile
 
-        # Track user login and trigger alerts for new users
+        # Track user login in Firestore metadata store (or local JSON fallback) and alert on new user
         try:
-            from core.user_registry import record_user_login
-            record_user_login(user_profile)
+            from services.user_store import get_user_store
+            user_doc, _ = get_user_store().record_login(
+                uid=str(uid),
+                email=email or "",
+                display_name=user_info.get("name") or email or "Google User",
+                photo_url=user_info.get("picture"),
+            )
+            if user_doc.get("displayName"):
+                user_profile["name"] = user_doc["displayName"]
+                session[SESSION_USER_KEY] = user_profile
         except Exception as reg_err:
-            logger.warning(f"User registry recording non-critical warning: {reg_err}")
+            logger.warning(f"User store login recording non-critical warning: {reg_err}")
     except Exception as e:
         logger.warning(f"Could not retrieve user info after token exchange: {e}")
         session[SESSION_USER_KEY] = {"uid": None, "email": "user@google.com", "name": "Google User"}
@@ -194,6 +202,19 @@ def login_dev_mock_user() -> Dict[str, Any]:
     session[SESSION_DEV_MOCK_KEY] = True
     session[SESSION_USER_KEY] = mock_profile
     session.modified = True
+    try:
+        from services.user_store import get_user_store
+        user_doc, _ = get_user_store().record_login(
+            uid=mock_profile["uid"],
+            email=mock_profile["email"],
+            display_name=mock_profile["name"],
+            photo_url=mock_profile["picture"],
+        )
+        if user_doc.get("displayName"):
+            mock_profile["name"] = user_doc["displayName"]
+            session[SESSION_USER_KEY] = mock_profile
+    except Exception as reg_err:
+        logger.warning(f"Local dev mock user store warning: {reg_err}")
     return mock_profile
 
 

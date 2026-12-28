@@ -1,20 +1,23 @@
 """
 REST API Blueprint.
-Implements MHDV standard baseline endpoints (/api/health, /api/auth/*)
-and Meal Planning domain REST endpoints (/api/*) with strict auth guards.
+Implements MHDV standard baseline endpoints (/api/health, /api/auth/*, /api/profile*, /api/account/*)
+and Meal Planning domain REST endpoints (/api/*) with strict auth guards,
+Firestore user metadata persistence, Multi-Provider BYOK AI, and starter-key rate limiting.
 """
 
 import copy
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
-from flask import Blueprint, abort, redirect, request, jsonify, session, url_for
+from flask import Blueprint, Response, abort, redirect, request, jsonify, session, url_for
 from werkzeug.exceptions import HTTPException
 
 from config import Config
 from core.auth import (
     SESSION_PERSONAL_KEY,
     SESSION_PERSONAL_KEY_LAST4,
+    SESSION_USER_KEY,
     clear_session_auth,
     get_current_user,
     get_user_credentials,
@@ -27,11 +30,24 @@ from core.auth import (
 from core.config_keys import get_default_db
 from core.crypto import CryptoError, decrypt_text, encrypt_text, is_encrypted_token
 from core.exceptions import AppError, GeminiError, GeminiQuotaError, StorageError
-from services.storage_service import get_storage_provider, delete_recipes_from_db
-from services.gemini_service import generate_meal_plan_ai, reroll_single_recipe_ai, interpret_imported_recipe_ai
+from core.rate_limit import enforce_starter_ai_rate_limit
+from services.account_service import build_account_export, delete_user_account
+from services.ai_service import (
+    generate_meal_plan_unified,
+    interpret_imported_recipe_unified,
+    reroll_single_recipe_unified,
+    test_api_key,
+)
 from services.calendar_service import schedule_approved_meals
 from services.docs_service import create_recipe_doc
 from services.drive_service import trash_drive_file
+from services.storage_service import get_storage_provider, delete_recipes_from_db
+from services.user_store import (
+    VALID_MODEL_TIERS,
+    VALID_PROVIDERS,
+    default_ai_config,
+    get_user_store,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -39,57 +55,110 @@ logger = logging.getLogger(__name__)
 api_bp = Blueprint("api", __name__, url_prefix="/api")
 
 
-def _get_session_personal_api_key() -> Tuple[str, Optional[str]]:
-    """Decrypts and returns (personal_key, key_last4) from session if configured."""
-    raw = session.get(SESSION_PERSONAL_KEY)
-    if not raw or not isinstance(raw, str):
-        return "", None
+def _get_client_ip() -> str:
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.remote_addr or "unknown"
 
-    if is_encrypted_token(raw):
+
+def _get_current_uid() -> Optional[str]:
+    user = get_current_user()
+    if not user:
+        return None
+    uid = user.get("uid") or user.get("email")
+    return str(uid) if uid else None
+
+
+def _get_stored_user_ai_config(uid: Optional[str]) -> Dict[str, Any]:
+    """Loads StoredAiConfig from Firestore/LocalUserStore (with fallback to default)."""
+    if not uid:
+        return default_ai_config()
+    try:
+        user_doc = get_user_store().get_user(uid)
+        if user_doc and isinstance(user_doc.get("aiConfig"), dict):
+            return user_doc["aiConfig"]
+    except Exception as exc:
+        logger.warning(f"Failed loading user aiConfig from user_store for uid={uid}: {exc}")
+    return default_ai_config()
+
+
+def _resolve_effective_ai_config() -> Tuple[str, str, str, str, Optional[str]]:
+    """
+    Resolves (provider, model_tier, api_key, key_type, key_last4) using Hybrid BYOK:
+      1. Authenticated user's encrypted `users/{uid}.aiConfig` in Firestore/LocalUserStore
+      2. Legacy session personal key fallback (if present)
+      3. Server-side shared Gemini starter key (`Config.GEMINI_API_KEY`)
+    """
+    uid = _get_current_uid()
+    stored_cfg = _get_stored_user_ai_config(uid)
+    provider = stored_cfg.get("provider", "gemini")
+    if provider not in VALID_PROVIDERS:
+        provider = "gemini"
+    model_tier = stored_cfg.get("modelTier", "fast")
+    if model_tier not in VALID_MODEL_TIERS:
+        model_tier = "fast"
+
+    encrypted = stored_cfg.get("encryptedApiKey")
+    if encrypted and is_encrypted_token(encrypted):
         try:
-            key = decrypt_text(raw).strip()
+            personal_key = decrypt_text(encrypted).strip()
+            if personal_key:
+                last4 = stored_cfg.get("keyLast4") or (personal_key[-4:] if len(personal_key) >= 4 else personal_key)
+                return provider, model_tier, personal_key, "personal", last4
         except CryptoError as exc:
-            logger.warning(f"Failed to decrypt session personal API key; clearing: {exc}")
+            logger.warning(f"Unable to decrypt stored BYOK key for uid={uid}: {exc}")
+
+    # Legacy session fallback (if set prior to Phase 2)
+    raw_sess = session.get(SESSION_PERSONAL_KEY)
+    if raw_sess and isinstance(raw_sess, str):
+        try:
+            sess_key = decrypt_text(raw_sess).strip() if is_encrypted_token(raw_sess) else raw_sess.strip()
+            if sess_key:
+                last4 = session.get(SESSION_PERSONAL_KEY_LAST4) or (sess_key[-4:] if len(sess_key) >= 4 else sess_key)
+                return "gemini", model_tier, sess_key, "personal", last4
+        except CryptoError:
             session.pop(SESSION_PERSONAL_KEY, None)
             session.pop(SESSION_PERSONAL_KEY_LAST4, None)
-            return "", None
-    else:
-        key = raw.strip()
-
-    if not key:
-        return "", None
-
-    last4 = session.get(SESSION_PERSONAL_KEY_LAST4) or (key[-4:] if len(key) >= 4 else key)
-    return key, last4
-
-
-def get_effective_api_key() -> Tuple[str, str]:
-    """
-    Resolves the effective AI API key using the Hybrid model.
-    Checks encrypted session personal key override first; falls back to Config.GEMINI_API_KEY.
-    """
-    personal_key, _ = _get_session_personal_api_key()
-    if personal_key:
-        return personal_key, "personal"
 
     shared_key = Config.GEMINI_API_KEY.strip()
     if shared_key:
-        return shared_key, "shared"
+        return "gemini", model_tier, shared_key, "shared", None
 
-    return "", "none"
+    return provider, model_tier, "", "none", None
+
+
+def get_effective_api_key() -> Tuple[str, str]:
+    """Backward-compatible helper returning (api_key, key_type)."""
+    _, _, api_key, key_type, _ = _resolve_effective_ai_config()
+    return api_key, key_type
 
 
 def get_public_ai_config() -> Dict[str, Any]:
     """Returns canonical MHDV PublicAiConfig (never contains raw or encrypted keys)."""
-    personal_key, key_last4 = _get_session_personal_api_key()
+    provider, model_tier, _, key_type, key_last4 = _resolve_effective_ai_config()
+    has_custom = key_type == "personal"
     return {
-        "provider": "gemini",
-        "modelTier": "fast",
-        "hasCustomApiKey": bool(personal_key),
-        "keyLast4": key_last4 if personal_key else None,
+        "provider": provider if has_custom else "gemini",
+        "modelTier": model_tier,
+        "hasCustomApiKey": has_custom,
+        "keyLast4": key_last4 if has_custom else None,
         "mode": "hybrid_starter",
         "starterKeyAvailable": bool(Config.GEMINI_API_KEY.strip()),
     }
+
+
+# Thin delegation hooks preserving test patch points (`routes.api.generate_meal_plan_ai`, etc.)
+def generate_meal_plan_ai(**kwargs):
+    return generate_meal_plan_unified(**kwargs)
+
+
+def reroll_single_recipe_ai(**kwargs):
+    return reroll_single_recipe_unified(**kwargs)
+
+
+def interpret_imported_recipe_ai(**kwargs):
+    return interpret_imported_recipe_unified(**kwargs)
 
 
 @api_bp.errorhandler(AppError)
@@ -109,7 +178,7 @@ def handle_general_exception(e: Exception):
 
 
 # ==============================================================================
-# MHDV Standard Operational & Auth Baseline Endpoints
+# MHDV Standard Operational, Auth, Profile, BYOK & Account Endpoints
 # ==============================================================================
 
 @api_bp.route("/health", methods=["GET"])
@@ -134,6 +203,13 @@ def auth_me():
     """Returns current session state, app environment metadata, user profile, and PublicAiConfig."""
     authenticated = is_authenticated()
     user = get_current_user() if authenticated else None
+    if authenticated and user:
+        uid = _get_current_uid()
+        if uid:
+            stored = get_user_store().get_user(uid)
+            if stored and stored.get("displayName"):
+                user = dict(user)
+                user["name"] = stored["displayName"]
     return jsonify({
         "authenticated": authenticated,
         "appEnv": Config.APP_ENV,
@@ -168,6 +244,261 @@ def api_auth_dev_login():
     })
 
 
+@api_bp.route("/profile", methods=["GET"])
+def get_profile():
+    """Returns personal profile details, non-secret AI config, and integration summary."""
+    require_auth()
+    user = get_current_user() or {}
+    uid = _get_current_uid()
+    if not uid:
+        raise AppError("Unable to determine signed-in user identity.", status_code=401)
+
+    user_doc = get_user_store().ensure_user(
+        uid=uid,
+        email=user.get("email", ""),
+        display_name=user.get("name", ""),
+        photo_url=user.get("picture"),
+    )
+
+    return jsonify({
+        "success": True,
+        "profile": {
+            "uid": uid,
+            "email": user_doc.get("email") or user.get("email", ""),
+            "displayName": user_doc.get("displayName") or user.get("name", ""),
+            "photoUrl": user_doc.get("photoUrl") or user.get("picture"),
+            "createdAt": user_doc.get("createdAt"),
+            "updatedAt": user_doc.get("updatedAt"),
+            "lastLoginAt": user_doc.get("lastLoginAt"),
+            "loginCount": user_doc.get("loginCount", 1),
+        },
+        "aiConfig": get_public_ai_config(),
+    })
+
+
+@api_bp.route("/profile", methods=["PATCH"])
+def update_profile():
+    """Updates editable personal profile fields (displayName)."""
+    require_auth()
+    user = get_current_user() or {}
+    uid = _get_current_uid()
+    if not uid:
+        raise AppError("Unable to determine signed-in user identity.", status_code=401)
+
+    payload = request.get_json() or {}
+    display_name = payload.get("displayName")
+    if display_name is not None:
+        display_name = str(display_name).strip()
+        if not display_name:
+            raise AppError("Display name cannot be empty.", status_code=400)
+        if len(display_name) > 120:
+            raise AppError("Display name must be 120 characters or fewer.", status_code=400)
+
+    user_doc = get_user_store().update_profile(
+        uid=uid,
+        display_name=display_name,
+        email=user.get("email", ""),
+        photo_url=user.get("picture"),
+    )
+
+    # Keep cached session display name in sync
+    if isinstance(session.get(SESSION_USER_KEY), dict) and user_doc.get("displayName"):
+        updated_sess_user = dict(session[SESSION_USER_KEY])
+        updated_sess_user["name"] = user_doc["displayName"]
+        session[SESSION_USER_KEY] = updated_sess_user
+        session.modified = True
+
+    return jsonify({
+        "success": True,
+        "profile": {
+            "uid": uid,
+            "email": user_doc.get("email", ""),
+            "displayName": user_doc.get("displayName", ""),
+            "photoUrl": user_doc.get("photoUrl"),
+            "createdAt": user_doc.get("createdAt"),
+            "updatedAt": user_doc.get("updatedAt"),
+            "lastLoginAt": user_doc.get("lastLoginAt"),
+            "loginCount": user_doc.get("loginCount", 1),
+        },
+    })
+
+
+@api_bp.route("/profile/ai-key", methods=["PUT"])
+def save_profile_ai_key():
+    """
+    Encrypts (AES-256-GCM) and persists Multi-Provider BYOK config in `users/{uid}.aiConfig`.
+    Supports switching provider (`gemini` | `openai` | `anthropic`), modelTier (`fast` | `quality`),
+    and saving or keeping an encrypted personal API key.
+    """
+    require_auth()
+    user = get_current_user() or {}
+    uid = _get_current_uid()
+    if not uid:
+        raise AppError("Unable to determine signed-in user identity.", status_code=401)
+
+    payload = request.get_json() or {}
+    provider = str(payload.get("provider", "gemini")).strip().lower()
+    model_tier = str(payload.get("modelTier", "fast")).strip().lower()
+    raw_key = str(payload.get("apiKey", "") or "").strip()
+
+    if provider not in VALID_PROVIDERS:
+        raise AppError(f"Unsupported AI provider '{provider}'. Choose gemini, openai, or anthropic.", status_code=400)
+    if model_tier not in VALID_MODEL_TIERS:
+        raise AppError("Unsupported model tier. Choose fast or quality.", status_code=400)
+
+    store = get_user_store()
+    existing = _get_stored_user_ai_config(uid)
+    existing_has_key = bool(existing.get("encryptedApiKey"))
+    same_provider = existing.get("provider") == provider
+
+    if raw_key:
+        encrypted_key = encrypt_text(raw_key)
+        key_last4 = raw_key[-4:] if len(raw_key) >= 4 else raw_key
+        store.update_ai_config(
+            uid=uid,
+            provider=provider,
+            model_tier=model_tier,
+            encrypted_api_key=encrypted_key,
+            key_last4=key_last4,
+            email=user.get("email", ""),
+            display_name=user.get("name", ""),
+        )
+    elif same_provider and existing_has_key:
+        # Updating modelTier while keeping existing encrypted key
+        store.update_ai_config(
+            uid=uid,
+            provider=provider,
+            model_tier=model_tier,
+            encrypted_api_key=None,
+            key_last4=None,
+            keep_existing_key=True,
+            email=user.get("email", ""),
+            display_name=user.get("name", ""),
+        )
+    elif provider == "gemini" and not existing_has_key:
+        # Updating modelTier on starter Gemini mode
+        store.update_ai_config(
+            uid=uid,
+            provider="gemini",
+            model_tier=model_tier,
+            encrypted_api_key=None,
+            key_last4=None,
+            email=user.get("email", ""),
+            display_name=user.get("name", ""),
+        )
+    else:
+        raise AppError(
+            f"Please enter your {provider.capitalize()} API key when switching to {provider.capitalize()}.",
+            status_code=400,
+        )
+
+    # Clear legacy session key once persisted in user_store
+    session.pop(SESSION_PERSONAL_KEY, None)
+    session.pop(SESSION_PERSONAL_KEY_LAST4, None)
+    session.modified = True
+
+    public_ai = get_public_ai_config()
+    return jsonify({
+        "success": True,
+        "aiConfig": public_ai,
+    })
+
+
+@api_bp.route("/profile/ai-key/test", methods=["POST"])
+def test_profile_ai_key():
+    """Performs a lightweight live test against Google Gemini, OpenAI, or Anthropic."""
+    require_auth()
+    payload = request.get_json() or {}
+    provider = str(payload.get("provider", "")).strip().lower()
+    model_tier = str(payload.get("modelTier", "")).strip().lower()
+    candidate_key = str(payload.get("apiKey", "") or "").strip()
+
+    if candidate_key:
+        target_provider = provider or "gemini"
+        target_tier = model_tier or "fast"
+        if target_provider not in VALID_PROVIDERS:
+            raise AppError("Unsupported AI provider.", status_code=400)
+        if target_tier not in VALID_MODEL_TIERS:
+            target_tier = "fast"
+        result = test_api_key(target_provider, candidate_key, model_tier=target_tier)
+        return jsonify({"success": True, **result})
+
+    # Test already-saved personal key
+    eff_provider, eff_tier, eff_key, key_type, _ = _resolve_effective_ai_config()
+    if key_type != "personal" or not eff_key:
+        raise AppError("No personal API key is saved yet. Paste an API key to test it.", status_code=400)
+
+    target_provider = provider if provider in VALID_PROVIDERS else eff_provider
+    target_tier = model_tier if model_tier in VALID_MODEL_TIERS else eff_tier
+    result = test_api_key(target_provider, eff_key, model_tier=target_tier)
+    return jsonify({"success": True, **result})
+
+
+@api_bp.route("/profile/ai-key", methods=["DELETE"])
+def delete_profile_ai_key():
+    """Removes the user's saved BYOK key and reverts to Hybrid Starter Key mode."""
+    require_auth()
+    user = get_current_user() or {}
+    uid = _get_current_uid()
+    if uid:
+        get_user_store().clear_ai_key(
+            uid=uid,
+            email=user.get("email", ""),
+            display_name=user.get("name", ""),
+        )
+    session.pop(SESSION_PERSONAL_KEY, None)
+    session.pop(SESSION_PERSONAL_KEY_LAST4, None)
+    session.modified = True
+
+    public_ai = get_public_ai_config()
+    return jsonify({
+        "success": True,
+        "aiConfig": public_ai,
+    })
+
+
+@api_bp.route("/account/export", methods=["GET"])
+def export_account_data():
+    """Downloads a complete, sanitized JSON archive of the user's profile and meal planning data."""
+    creds = require_auth()
+    user = get_current_user() or {}
+    uid = _get_current_uid()
+    if not uid:
+        raise AppError("Unable to determine signed-in user identity.", status_code=401)
+
+    archive = build_account_export(uid=uid, user_profile=user, credentials=creds)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    filename = f"meal-planner-export-{today}.json"
+
+    return Response(
+        json.dumps(archive, indent=2, ensure_ascii=False),
+        mimetype="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@api_bp.route("/account", methods=["DELETE"])
+def delete_account():
+    """
+    Permanently deletes the user's account and associated data.
+    Requires explicit typed confirmation: {"confirm": "DELETE"}.
+    """
+    creds = require_auth()
+    uid = _get_current_uid()
+    if not uid:
+        raise AppError("Unable to determine signed-in user identity.", status_code=401)
+
+    payload = request.get_json(silent=True) or {}
+    if str(payload.get("confirm", "")).strip() != "DELETE":
+        raise AppError('Account deletion requires confirmation: send {"confirm": "DELETE"}.', status_code=400)
+
+    delete_drive_docs = bool(payload.get("deleteDriveDocs", False))
+    result = delete_user_account(uid=uid, credentials=creds, delete_drive_docs=delete_drive_docs)
+    clear_session_auth()
+
+    return jsonify({"success": True, **result})
+
+
 # ==============================================================================
 # Meal Planning Domain Endpoints
 # ==============================================================================
@@ -183,7 +514,7 @@ def load_app_data():
     else:
         db = get_default_db()
 
-    _, key_type = get_effective_api_key()
+    _, _, _, key_type, _ = _resolve_effective_ai_config()
     public_ai = get_public_ai_config()
 
     return jsonify({
@@ -257,18 +588,33 @@ def set_skip_welcome():
 
 @api_bp.route("/settings/api-key", methods=["POST"])
 def save_api_key():
-    """Encrypts and saves a personal Gemini API key override in the user's session (authenticated users only)."""
+    """Legacy Gemini API key route — persists encrypted key in user_store until Phase 3 UI migrates to /api/profile/ai-key."""
     require_auth()
+    user = get_current_user() or {}
+    uid = _get_current_uid()
     payload = request.get_json() or {}
     key = str(payload.get("apiKey", "")).strip()
     if not key:
         raise AppError("API key cannot be empty.")
 
-    session[SESSION_PERSONAL_KEY] = encrypt_text(key)
-    session[SESSION_PERSONAL_KEY_LAST4] = key[-4:] if len(key) >= 4 else key
-    session.modified = True
-    public_ai = get_public_ai_config()
+    encrypted = encrypt_text(key)
+    last4 = key[-4:] if len(key) >= 4 else key
+    if uid:
+        get_user_store().update_ai_config(
+            uid=uid,
+            provider="gemini",
+            model_tier="fast",
+            encrypted_api_key=encrypted,
+            key_last4=last4,
+            email=user.get("email", ""),
+            display_name=user.get("name", ""),
+        )
+    else:
+        session[SESSION_PERSONAL_KEY] = encrypted
+        session[SESSION_PERSONAL_KEY_LAST4] = last4
+        session.modified = True
 
+    public_ai = get_public_ai_config()
     return jsonify({
         "success": True,
         "aiConfig": public_ai,
@@ -283,14 +629,22 @@ def save_api_key():
 
 @api_bp.route("/settings/api-key", methods=["DELETE"])
 def delete_api_key():
-    """Clears the personal Gemini API key override from session (authenticated users only)."""
+    """Legacy Gemini API key delete route — clears personal key from user_store & session."""
     require_auth()
+    user = get_current_user() or {}
+    uid = _get_current_uid()
+    if uid:
+        get_user_store().clear_ai_key(
+            uid=uid,
+            email=user.get("email", ""),
+            display_name=user.get("name", ""),
+        )
     session.pop(SESSION_PERSONAL_KEY, None)
     session.pop(SESSION_PERSONAL_KEY_LAST4, None)
     session.modified = True
-    _, key_type = get_effective_api_key()
-    public_ai = get_public_ai_config()
 
+    _, _, _, key_type, _ = _resolve_effective_ai_config()
+    public_ai = get_public_ai_config()
     return jsonify({
         "success": True,
         "aiConfig": public_ai,
@@ -305,7 +659,7 @@ def delete_api_key():
 
 @api_bp.route("/meal-plan/generate", methods=["POST"])
 def generate_meal_plan():
-    """Generates dinner meal plan incorporating locked dishes, reused favorites, and AI (supports ephemeral Guest Mode)."""
+    """Generates dinner meal plan incorporating locked dishes, reused favorites, and Multi-Provider AI."""
     payload = request.get_json() or {}
     meal_count = int(payload.get("mealCount", 4))
     plan_preferences = str(payload.get("planPreferences", "")).strip()
@@ -363,9 +717,16 @@ def generate_meal_plan():
 
     newly_generated: List[Dict[str, Any]] = []
     if remaining_count > 0:
-        api_key, key_type = get_effective_api_key()
+        provider, model_tier, api_key, key_type, _ = _resolve_effective_ai_config()
         if not api_key:
-            raise AppError("Gemini API key is not configured. Please supply an API key in Settings.")
+            raise AppError("AI API key is not configured. Please supply an API key in Profile & Settings.")
+
+        enforce_starter_ai_rate_limit(
+            key_type=key_type,
+            authenticated=authenticated,
+            uid=_get_current_uid(),
+            client_ip=_get_client_ip(),
+        )
 
         avoid_names = [r["name"] for r in reused_to_include if r.get("name")]
         for name in locked_names:
@@ -379,8 +740,10 @@ def generate_meal_plan():
             selected_tags=selected_tags,
             avoid_names=avoid_names,
             pantry_ingredients=pantry_ingredients,
+            provider=provider,
+            model_tier=model_tier,
             api_key=api_key,
-            key_type=key_type
+            key_type=key_type,
         )
 
     # 3. Merge locked recipes in place, fill empty slots with reused + newly generated
@@ -450,9 +813,16 @@ def reroll_single_recipe():
 
     prefs = db.get("preferences", {})
 
-    api_key, key_type = get_effective_api_key()
+    provider, model_tier, api_key, key_type, _ = _resolve_effective_ai_config()
     if not api_key:
-        raise AppError("Gemini API key is not configured. Please supply an API key in Settings.")
+        raise AppError("AI API key is not configured. Please supply an API key in Profile & Settings.")
+
+    enforce_starter_ai_rate_limit(
+        key_type=key_type,
+        authenticated=authenticated,
+        uid=_get_current_uid(),
+        client_ip=_get_client_ip(),
+    )
 
     new_recipe = reroll_single_recipe_ai(
         target_index=target_index,
@@ -461,8 +831,10 @@ def reroll_single_recipe():
         plan_preferences=plan_preferences,
         selected_tags=selected_tags,
         pantry_ingredients=pantry_ingredients,
+        provider=provider,
+        model_tier=model_tier,
         api_key=api_key,
-        key_type=key_type
+        key_type=key_type,
     )
 
     if not db.get("mealPlan"):
@@ -806,7 +1178,7 @@ def delete_recipes():
 
 @api_bp.route("/recipes/import/interpret", methods=["POST"])
 def interpret_imported_recipe():
-    """Uses AI to interpret and structure raw recipe text/notes into standardized format (authenticated users only)."""
+    """Uses unified Multi-Provider AI to interpret and structure raw recipe text/notes (authenticated users only)."""
     require_auth()
     payload = request.get_json() or {}
     title = str(payload.get("title", "")).strip()
@@ -814,15 +1186,24 @@ def interpret_imported_recipe():
     if not raw_text:
         raise AppError("Recipe text or notes cannot be empty.")
 
-    api_key, key_type = get_effective_api_key()
+    provider, model_tier, api_key, key_type, _ = _resolve_effective_ai_config()
     if not api_key:
-        raise AppError("Gemini API key is not configured. Please supply an API key in Settings.")
+        raise AppError("AI API key is not configured. Please supply an API key in Profile & Settings.")
+
+    enforce_starter_ai_rate_limit(
+        key_type=key_type,
+        authenticated=True,
+        uid=_get_current_uid(),
+        client_ip=_get_client_ip(),
+    )
 
     recipe = interpret_imported_recipe_ai(
         title=title,
         raw_text=raw_text,
+        provider=provider,
+        model_tier=model_tier,
         api_key=api_key,
-        key_type=key_type
+        key_type=key_type,
     )
 
     return jsonify({

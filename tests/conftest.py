@@ -7,6 +7,7 @@ import pytest
 from app import create_app
 from config import Config
 from core.crypto import encrypt_json
+from core.rate_limit import starter_ai_limiter
 
 TEST_ENCRYPTION_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
@@ -19,11 +20,14 @@ def temp_db_path(tmp_path):
 
 
 @pytest.fixture
-def app(temp_db_path, monkeypatch):
-    """Configures a Flask test application with an isolated local DB."""
+def app(temp_db_path, tmp_path, monkeypatch):
+    """Configures a Flask test application with isolated local DB and local user store."""
+    starter_ai_limiter.reset()
     monkeypatch.setattr(Config, "APP_ENV", "local")
     monkeypatch.setattr(Config, "STORAGE_MODE", "local")
+    monkeypatch.setattr(Config, "DATA_STORE", "local")
     monkeypatch.setattr(Config, "LOCAL_DB_PATH", temp_db_path)
+    monkeypatch.setattr(Config, "LOCAL_USERS_PATH", str(tmp_path / "test_users.json"))
     monkeypatch.setattr(Config, "GEMINI_API_KEY", "test-mock-key")
     monkeypatch.setattr(Config, "SECRET_KEY", "test-secret-key")
     monkeypatch.setattr(Config, "ENCRYPTION_KEY", TEST_ENCRYPTION_KEY_HEX)

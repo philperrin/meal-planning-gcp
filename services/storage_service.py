@@ -230,6 +230,17 @@ class LocalStorageProvider:
             logger.error(f"Error saving local DB file: {e}")
             raise StorageError(f"Failed to save local database: {e}")
 
+    def delete_db(self) -> bool:
+        """Deletes the local JSON database file if it exists."""
+        try:
+            if self.file_path.exists():
+                self.file_path.unlink()
+                return True
+            return False
+        except Exception as e:
+            logger.error(f"Error deleting local DB file: {e}")
+            raise StorageError(f"Failed to delete local database: {e}")
+
 class DriveStorageProvider:
     """
     Provides Google Drive storage for Automated_Meal_Planner_DB.json.
@@ -324,6 +335,27 @@ class DriveStorageProvider:
             fileId=file_id,
             media_body=media
         ).execute()
+
+    def delete_db(self) -> bool:
+        """Moves Automated_Meal_Planner_DB.json in Google Drive to Trash."""
+        try:
+            drive = self._get_drive_service()
+            query = f"name = '{Config.DB_FILENAME}' and trashed = false"
+            results = drive.files().list(
+                q=query,
+                spaces="drive",
+                fields="files(id, name)"
+            ).execute()
+            files = results.get("files", [])
+            trashed_any = False
+            for f in files:
+                drive.files().update(fileId=f["id"], body={"trashed": True}).execute()
+                trashed_any = True
+                logger.info(f"Trashed Drive DB file {f['id']} during account deletion.")
+            return trashed_any
+        except Exception as e:
+            logger.error(f"Error deleting database from Drive: {e}")
+            raise StorageError(f"Failed to delete database from Drive: {e}")
 
 def get_storage_provider(credentials: Optional[Credentials] = None):
     """Factory returning the appropriate storage provider based on configuration & credentials."""

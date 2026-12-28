@@ -148,14 +148,18 @@ def test_health_endpoint(client):
 
 
 def test_auth_me_and_logout_never_leak_api_keys(auth_client):
+    from services.user_store import get_user_store
+
     secret_key = "AIzaSySuperSecretPersonalKey9876"
     save_resp = auth_client.post("/api/settings/api-key", json={"apiKey": secret_key})
     assert save_resp.status_code == 200
 
-    # Verify session cookie stores encrypted key rather than plaintext
-    with auth_client.session_transaction() as sess:
-        assert is_encrypted_token(sess[SESSION_PERSONAL_KEY])
-        assert secret_key not in sess[SESSION_PERSONAL_KEY]
+    # Verify user_store persists encrypted key rather than plaintext (and nothing leaked to cookie)
+    stored_doc = get_user_store().get_user("google-sub-test-123")
+    assert stored_doc is not None
+    enc_val = stored_doc["aiConfig"]["encryptedApiKey"]
+    assert is_encrypted_token(enc_val)
+    assert secret_key not in enc_val
 
     # /api/auth/me exposes only PublicAiConfig (keyLast4, never plaintext or ciphertext)
     me_resp = auth_client.get("/api/auth/me")
@@ -166,8 +170,9 @@ def test_auth_me_and_logout_never_leak_api_keys(auth_client):
     assert me_data["aiConfig"]["hasCustomApiKey"] is True
     assert me_data["aiConfig"]["keyLast4"] == "9876"
     assert secret_key not in me_resp.get_data(as_text=True)
+    assert enc_val not in me_resp.get_data(as_text=True)
 
-    # POST /api/auth/logout clears session and personal key
+    # POST /api/auth/logout clears session
     logout_resp = auth_client.post("/api/auth/logout")
     assert logout_resp.status_code == 200
     assert logout_resp.get_json()["success"] is True

@@ -70,12 +70,22 @@ class Config:
     PRIVACY_POLICY_URL = os.getenv("PRIVACY_POLICY_URL", "https://www.milehighdataviz.com/privacy").strip()
     TERMS_URL = os.getenv("TERMS_URL", "https://www.milehighdataviz.com/terms").strip()
 
-    # Gemini AI (Starter key + default model cascade)
+    # Multi-Provider BYOK AI Configuration (Gemini Starter + Gemini/OpenAI/Anthropic BYOK)
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-    GEMINI_PRIMARY_MODEL = os.getenv("GEMINI_PRIMARY_MODEL", "gemini-3.6-flash")
-    GEMINI_FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-1.5-flash"]
+    GEMINI_PRIMARY_MODEL = os.getenv("GEMINI_PRIMARY_MODEL", "gemini-2.5-flash")
+    GEMINI_FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+    GEMINI_QUALITY_MODELS = ["gemini-2.5-pro", "gemini-2.5-flash"]
+    OPENAI_FAST_MODEL = os.getenv("OPENAI_FAST_MODEL", "gpt-4.1-mini")
+    OPENAI_QUALITY_MODEL = os.getenv("OPENAI_QUALITY_MODEL", "gpt-4.1")
+    ANTHROPIC_FAST_MODEL = os.getenv("ANTHROPIC_FAST_MODEL", "claude-haiku-4-5")
+    ANTHROPIC_QUALITY_MODEL = os.getenv("ANTHROPIC_QUALITY_MODEL", "claude-sonnet-4-5")
     GEMINI_MAX_RETRIES = 3
     GEMINI_INITIAL_RETRY_DELAY = 1.5
+
+    # Starter-Key Rate Limiting (per-IP for guests, per-user for signed-in starter users)
+    RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "3600"))
+    GUEST_AI_RATE_LIMIT = int(os.getenv("GUEST_AI_RATE_LIMIT", "5"))
+    STARTER_AI_RATE_LIMIT = int(os.getenv("STARTER_AI_RATE_LIMIT", "15"))
 
     # Google OAuth 2.0 Web Client
     GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
@@ -100,12 +110,13 @@ class Config:
     STORAGE_MODE = os.getenv("STORAGE_MODE", "drive")  # 'drive' or 'local'
     LOCAL_DB_PATH = os.getenv("LOCAL_DB_PATH", str(BASE_DIR / "data" / "Automated_Meal_Planner_DB.json"))
 
-    # Firestore Metadata Configuration (used in Phase 2+)
+    # Firestore Metadata Configuration (Phase 2+ users/{uid} store)
     DATA_STORE = os.getenv("DATA_STORE", "local" if APP_ENV == "local" else "firestore").strip().lower()
     FIRESTORE_USERS_COLLECTION = os.getenv(
         "FIRESTORE_USERS_COLLECTION",
         "dev_users" if APP_ENV == "dev" else "users",
     ).strip()
+    LOCAL_USERS_PATH = os.getenv("LOCAL_USERS_PATH", str(BASE_DIR / "data" / "local-users.json"))
 
     # Legacy GCS User Registry Configuration (retired in Phase 2 once Firestore user_store is active)
     USER_REGISTRY_BUCKET = os.getenv("USER_REGISTRY_BUCKET", f"{GCP_PROJECT_ID}-user-registry")
