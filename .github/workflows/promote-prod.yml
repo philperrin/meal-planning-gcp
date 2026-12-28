@@ -96,6 +96,8 @@ jobs:
             --min-instances=0
             --max-instances=10
             --memory=512Mi
+          env_vars_update_strategy: overwrite
+          secrets_update_strategy: overwrite
           env_vars: |
             NODE_ENV=production
             APP_ENV=production
