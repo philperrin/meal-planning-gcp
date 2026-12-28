@@ -15,6 +15,17 @@ let appState = {
     recipeLibrary: {}
   },
   hasApiKey: false,
+  aiConfig: {
+    provider: 'gemini',
+    modelTier: 'fast',
+    hasCustomApiKey: false,
+    keyLast4: null,
+    mode: 'hybrid_starter',
+    starterKeyAvailable: false
+  },
+  selectedAiProvider: 'gemini',
+  selectedAiTier: 'fast',
+  currentView: 'welcome',
   apiKeyStatus: {
     hasPersonalKey: false,
     hasSharedKey: false,
@@ -150,6 +161,7 @@ function setupNavigation() {
 
 function switchView(viewId) {
   if (!viewId) return;
+  if (viewId === 'settings') viewId = 'profile';
 
   // Track virtual page/screen switch in GA4
   if (typeof gtag === 'function') {
@@ -159,11 +171,14 @@ function switchView(viewId) {
     });
   }
 
-  if (!appState.authenticated && (viewId === 'history' || viewId === 'preferences' || viewId === 'settings')) {
+  if (!appState.authenticated && (viewId === 'history' || viewId === 'preferences' || viewId === 'profile')) {
     viewId = 'planner';
   }
 
-  // Synchronize All Nav Tabs (both desktop header and sticky bottom nav)
+  appState.currentView = viewId;
+  closeMobileSidebar();
+
+  // Synchronize All Nav Tabs
   document.querySelectorAll('.nav-tab').forEach(t => {
     if (t.getAttribute('data-view') === viewId) {
       t.classList.add('active');
@@ -181,37 +196,85 @@ function switchView(viewId) {
   // Scroll to top smoothly when switching views
   window.scrollTo({ top: 0, behavior: 'smooth' });
 
-  // Fetch history if the tab is selected
+  // Fetch view-specific data
   if (viewId === 'history') {
     loadHistoryData();
+  } else if (viewId === 'profile' && appState.authenticated) {
+    loadProfileData();
+  }
+}
+
+function toggleMobileSidebar() {
+  const sidebar = document.getElementById('app-sidebar');
+  const backdrop = document.getElementById('sidebar-backdrop');
+  const btn = document.getElementById('mobile-menu-btn');
+  if (!sidebar) return;
+  const isOpen = sidebar.classList.toggle('open');
+  if (backdrop) backdrop.classList.toggle('open', isOpen);
+  if (btn) btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+}
+
+function closeMobileSidebar() {
+  const sidebar = document.getElementById('app-sidebar');
+  const backdrop = document.getElementById('sidebar-backdrop');
+  const btn = document.getElementById('mobile-menu-btn');
+  if (sidebar) sidebar.classList.remove('open');
+  if (backdrop) backdrop.classList.remove('open');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function openProfileAiSettings() {
+  switchView('profile');
+  setTimeout(() => {
+    const el = document.getElementById('ai-settings');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 60);
+}
+
+async function handleSignOut() {
+  try {
+    await apiClient.logout();
+  } catch (err) {
+    console.warn('Sign out API warning:', err);
+  }
+  window.location.href = '/';
+}
+
+async function handleDevMockSignIn() {
+  try {
+    showLoader('Signing in...', 'Starting local development session');
+    await apiClient.devLogin();
+    window.location.href = '/?logged_in=true';
+  } catch (err) {
+    hideLoader();
+    showToast('Local Dev Sign-In failed: ' + err.message, true);
   }
 }
 
 /**
- * Load initial data from Drive and User Properties
+ * Load initial data from server
  */
 function loadInitialData() {
-  showLoader("Loading configuration...", "Retrieving your data from Google Drive");
-  if (typeof google === 'undefined' || !google.script || !google.script.run) {
+  showLoader("Loading configuration...", "Retrieving your workspace data");
+  if (typeof apiClient === 'undefined') {
     const restored = restorePlanFromOfflineCache();
     hideLoader();
     if (restored) {
-      showToast("⚡ Offline Grocery Mode: Restored active plan from local cache.");
+      showToast("Offline Grocery Mode: Restored active plan from local cache.");
     }
     return;
   }
-  google.script.run
-    .withSuccessHandler(onInitialDataLoaded)
-    .withFailureHandler(err => {
+  apiClient.loadAppData()
+    .then(onInitialDataLoaded)
+    .catch(err => {
       hideLoader();
       const restored = restorePlanFromOfflineCache();
       if (restored) {
-        showToast("⚡ Offline Mode: Active meal plan & shopping list loaded from local cache.", false);
+        showToast("Offline Mode: Active meal plan & shopping list loaded from local cache.", false);
       } else {
         showToast("Failed to load initial data: " + err.message, true);
       }
-    })
-    .loadAppData();
+    });
 }
 
 function onInitialDataLoaded(data) {
@@ -223,6 +286,11 @@ function onInitialDataLoaded(data) {
   if (data.schemaVersion) appState.schemaVersion = data.schemaVersion;
   appState.db = data.db;
   appState.hasApiKey = data.hasApiKey;
+  if (data.aiConfig) {
+    appState.aiConfig = data.aiConfig;
+    appState.selectedAiProvider = data.aiConfig.provider || 'gemini';
+    appState.selectedAiTier = data.aiConfig.modelTier || 'fast';
+  }
   appState.apiKeyStatus = data.apiKeyStatus || {
     hasPersonalKey: data.hasApiKey,
     hasSharedKey: false,
@@ -586,8 +654,8 @@ function handleRerollSingleRecipe(event, idx) {
   if (!appState.db.mealPlan || !appState.db.mealPlan.recipes || !appState.db.mealPlan.recipes[idx]) return;
 
   if (!appState.hasApiKey) {
-    showToast("Please configure an API Key in Settings first.", true);
-    switchView('settings');
+    showToast("Please configure an API Key in Profile & Settings first.", true);
+    switchView('profile');
     return;
   }
 
@@ -612,22 +680,21 @@ function handleRerollSingleRecipe(event, idx) {
   const oldRecipeName = currentRecipes[idx].name;
   const pantryList = appState.pantryIngredients || [];
 
-  google.script.run
-    .withSuccessHandler(res => {
+  apiClient.rerollSingleRecipeServer(idx, currentRecipes, planPreferences, selectedTagsList, pantryList)
+    .then(res => {
       if (card) card.classList.remove('rerolling');
       appState.db = res.db;
       renderMealPlan();
-      showToast(`🔄 Replaced "${oldRecipeName}" with "${res.newRecipe.name}"!`);
+      showToast(`Replaced "${oldRecipeName}" with "${res.newRecipe.name}"!`);
     })
-    .withFailureHandler(err => {
+    .catch(err => {
       if (card) {
         card.classList.remove('rerolling');
         const overlay = card.querySelector('.card-reroll-overlay');
         if (overlay) overlay.remove();
       }
       showToast("Failed to swap recipe: " + err.message, true);
-    })
-    .rerollSingleRecipeServer(idx, currentRecipes, planPreferences, selectedTagsList, pantryList);
+    });
 }
 
 /**
@@ -990,22 +1057,21 @@ function updateNetworkStatusUI(isOnline) {
 
 function syncOfflineChecklistToServer() {
   const plan = appState.db.mealPlan;
-  if (!plan) return;
+  if (!plan || !appState.authenticated) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-  if (typeof google === 'undefined' || !google.script || !google.script.run) return;
+  if (typeof apiClient === 'undefined') return;
 
   const checkedSet = getStoredShoppingChecklist(plan);
   const checkedArray = Array.from(checkedSet);
   const customItems = getStoredCustomGroceryItems(plan);
 
-  google.script.run
-    .withSuccessHandler(res => {
+  apiClient.syncShoppingChecklistServer(checkedArray, customItems)
+    .then(res => {
       console.log("Synchronized shopping checklist with Drive DB:", res);
     })
-    .withFailureHandler(err => {
+    .catch(err => {
       console.warn("Background sync of shopping checklist deferred:", err);
-    })
-    .syncShoppingChecklistServer(checkedArray, customItems);
+    });
 }
 
 /**
@@ -1681,42 +1747,158 @@ function scrollToShoppingList(event) {
   }
 }
 
+const AI_PROVIDER_META = {
+  gemini: {
+    name: 'Google Gemini',
+    shortName: 'Gemini',
+    url: 'https://aistudio.google.com/app/api-keys',
+    placeholder: 'AIzaSy...'
+  },
+  openai: {
+    name: 'OpenAI',
+    shortName: 'OpenAI',
+    url: 'https://platform.openai.com/api-keys',
+    placeholder: 'sk-proj-...'
+  },
+  anthropic: {
+    name: 'Anthropic',
+    shortName: 'Claude',
+    url: 'https://console.anthropic.com/settings/keys',
+    placeholder: 'sk-ant-...'
+  }
+};
+
+function selectAiProvider(provider) {
+  if (!AI_PROVIDER_META[provider]) return;
+  appState.selectedAiProvider = provider;
+
+  document.querySelectorAll('#ai-provider-selector .mhdv-seg-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-provider') === provider);
+  });
+
+  const meta = AI_PROVIDER_META[provider];
+  const linkEl = document.getElementById('profile-get-key-link');
+  if (linkEl) {
+    linkEl.href = meta.url;
+    linkEl.innerHTML = `Get a ${meta.name} API key &rarr;`;
+  }
+  const inputEl = document.getElementById('api-key-input');
+  if (inputEl && !inputEl.value) {
+    const ai = appState.aiConfig || {};
+    if (ai.hasCustomApiKey && ai.provider === provider && ai.keyLast4) {
+      inputEl.placeholder = `Saved ${meta.shortName} key (••${ai.keyLast4}) — paste new key to replace`;
+    } else {
+      inputEl.placeholder = `Paste ${meta.name} API key (${meta.placeholder})`;
+    }
+  }
+}
+
+function selectAiModelTier(tier) {
+  appState.selectedAiTier = tier === 'quality' ? 'quality' : 'fast';
+  document.querySelectorAll('#ai-tier-selector .mhdv-seg-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-tier') === appState.selectedAiTier);
+  });
+}
+
 /**
- * Update the Gemini API status badge & description
+ * Update Profile AI status badge, sidebar status strip, and segmented selectors
  */
 function updateApiBadge() {
-  const status = appState.apiKeyStatus || {
-    hasPersonalKey: appState.hasApiKey,
-    hasSharedKey: false,
-    activeKeyType: appState.hasApiKey ? 'personal' : 'none'
-  };
+  const ai = appState.aiConfig || {};
+  const provider = ai.provider || 'gemini';
+  const meta = AI_PROVIDER_META[provider] || AI_PROVIDER_META.gemini;
+  const hasCustom = !!ai.hasCustomApiKey;
+  const starterAvail = !!ai.starterKeyAvailable || (appState.apiKeyStatus && appState.apiKeyStatus.hasSharedKey);
+
+  // Sync selectors to active config
+  selectAiProvider(appState.selectedAiProvider || provider);
+  selectAiModelTier(appState.selectedAiTier || ai.modelTier || 'fast');
 
   const descEl = document.getElementById('api-desc');
+  const removeBtn = document.getElementById('btn-remove-ai-key');
+  const sidebarDot = document.getElementById('sidebar-ai-dot');
+  const sidebarLabel = document.getElementById('sidebar-ai-label');
 
-  if (status.activeKeyType === 'personal') {
-    els.apiBadge.className = "api-badge active";
-    els.apiBadge.innerHTML = "• Personal Key Active";
-    els.apiKeyInput.placeholder = "•••••••••••••••••••••••••••••••• (Personal Key Saved)";
-    els.apiKeyInput.value = "";
-    if (descEl) {
-      descEl.innerHTML = "Using your <strong>personal Gemini API key</strong> (dedicated quota & limits). You can replace it anytime or click <em>Clear Personal Key</em> to revert to the shared starter key.";
+  if (hasCustom) {
+    const masked = ai.keyLast4 ? ` (••${ai.keyLast4})` : '';
+    if (els.apiBadge) {
+      els.apiBadge.className = "api-badge active";
+      els.apiBadge.textContent = `Active: ${meta.name}${masked}`;
     }
-  } else if (status.activeKeyType === 'shared') {
-    els.apiBadge.className = "api-badge shared";
-    els.apiBadge.innerHTML = "• Starter Key Active (Shared)";
-    els.apiKeyInput.placeholder = "Paste personal API key to override";
-    els.apiKeyInput.value = "";
     if (descEl) {
-      descEl.innerHTML = "The app is currently using the <strong>shared starter API key</strong>. You can generate meals right away, or click <em>✨ Create API Key</em> to get your own personal key for dedicated rate limits.";
+      descEl.innerHTML = `Using your encrypted personal <strong>${meta.name}</strong> key${masked} (<code>${ai.modelTier || 'fast'}</code> tier). Click <em>Test Key</em> to verify or <em>Remove Key</em> to revert to the starter key.`;
     }
+    if (removeBtn) removeBtn.disabled = false;
+    if (sidebarDot) sidebarDot.className = 'mhdv-status-dot dot-success';
+    if (sidebarLabel) sidebarLabel.textContent = `${meta.shortName} Key${masked}`;
+  } else if (starterAvail) {
+    if (els.apiBadge) {
+      els.apiBadge.className = "api-badge shared";
+      els.apiBadge.textContent = "Using Starter Key (Gemini)";
+    }
+    if (descEl) {
+      descEl.innerHTML = "Using the rate-limited shared <strong>Google Gemini starter key</strong>. Add your own Google Gemini, OpenAI, or Anthropic key below for dedicated quota and provider choice.";
+    }
+    if (removeBtn) removeBtn.disabled = true;
+    if (sidebarDot) sidebarDot.className = 'mhdv-status-dot dot-warning';
+    if (sidebarLabel) sidebarLabel.textContent = 'Using Starter Key';
   } else {
-    els.apiBadge.className = "api-badge missing";
-    els.apiBadge.innerHTML = "• API Key Missing";
-    els.apiKeyInput.placeholder = "Enter your Gemini API key...";
-    els.apiKeyInput.value = "";
-    if (descEl) {
-      descEl.innerHTML = "A Gemini API key is required to run the meal planning models. Click <em>✨ Create API Key</em> to obtain a free key from Google AI Studio, then paste and save it below.";
+    if (els.apiBadge) {
+      els.apiBadge.className = "api-badge missing";
+      els.apiBadge.textContent = "AI Key Required";
     }
+    if (descEl) {
+      descEl.innerHTML = "Select a provider above and paste your personal API key to enable AI meal planning.";
+    }
+    if (removeBtn) removeBtn.disabled = true;
+    if (sidebarDot) sidebarDot.className = 'mhdv-status-dot dot-danger';
+    if (sidebarLabel) sidebarLabel.textContent = 'AI Key Needed';
+  }
+}
+
+async function loadProfileData() {
+  if (!appState.authenticated) return;
+  try {
+    const res = await apiClient.getProfile();
+    if (res && res.profile) {
+      const nameInput = document.getElementById('profile-display-name');
+      const emailInput = document.getElementById('profile-email');
+      const sidebarName = document.getElementById('sidebar-user-name');
+      if (nameInput && res.profile.displayName) nameInput.value = res.profile.displayName;
+      if (emailInput && res.profile.email) emailInput.value = res.profile.email;
+      if (sidebarName && res.profile.displayName) sidebarName.textContent = res.profile.displayName;
+    }
+    if (res && res.aiConfig) {
+      appState.aiConfig = res.aiConfig;
+      appState.selectedAiProvider = res.aiConfig.provider || 'gemini';
+      appState.selectedAiTier = res.aiConfig.modelTier || 'fast';
+      appState.hasApiKey = !!(res.aiConfig.hasCustomApiKey || res.aiConfig.starterKeyAvailable);
+      updateApiBadge();
+    }
+  } catch (err) {
+    console.warn('Could not refresh profile:', err);
+  }
+}
+
+async function handleSaveProfile() {
+  const nameInput = document.getElementById('profile-display-name');
+  const displayName = nameInput ? nameInput.value.trim() : '';
+  if (!displayName) {
+    showToast('Display name cannot be empty.', true);
+    return;
+  }
+  const btn = document.getElementById('btn-save-profile');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiClient.updateProfile(displayName);
+    const updatedName = (res && res.profile && res.profile.displayName) || displayName;
+    const sidebarName = document.getElementById('sidebar-user-name');
+    if (sidebarName) sidebarName.textContent = updatedName;
+    showToast('Profile saved successfully.');
+  } catch (err) {
+    showToast('Failed to save profile: ' + err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1737,8 +1919,8 @@ function handleSavePreferences() {
 
   showLoader("Saving preferences...", "Updating your database in Google Drive");
 
-  google.script.run
-    .withSuccessHandler(data => {
+  apiClient.savePreferences(prefs)
+    .then(data => {
       hideLoader();
       appState.db = data.db;
       const shouldSkip = !!data.db.preferences.skipWelcomePage;
@@ -1752,15 +1934,14 @@ function handleSavePreferences() {
       } catch (e) { }
       showToast("Preferences saved successfully!");
     })
-    .withFailureHandler(err => {
+    .catch(err => {
       hideLoader();
       showToast("Failed to save preferences: " + err.message, true);
-    })
-    .savePreferences(prefs);
+    });
 }
 
 /**
- * Toggle skip welcome page preference from hero panel or preferences
+ * Toggle skip welcome page preference
  */
 function handleToggleSkipWelcome(isChecked) {
   isChecked = !!isChecked;
@@ -1777,86 +1958,169 @@ function handleToggleSkipWelcome(isChecked) {
     }
   } catch (e) { }
 
-  google.script.run
-    .withSuccessHandler(res => {
-      // Preference persisted in Drive database
-    })
-    .withFailureHandler(err => {
+  apiClient.setSkipWelcomePreference(isChecked)
+    .catch(err => {
       showToast("Failed to save skip preference: " + err.message, true);
-    })
-    .setSkipWelcomePreference(isChecked);
+    });
 
   if (isChecked) {
-    showToast("Preference saved: skipping welcome page.");
-    switchView('planner');
+    showToast("Preference saved: Planner will open directly on startup.");
   } else {
-    showToast("Preference saved: welcome page will be shown on startup.");
+    showToast("Preference saved: Home screen will be shown on startup.");
   }
 }
 
 /**
- * Save API Key to PropertiesService
+ * Save Multi-Provider BYOK AI Configuration
  */
-function handleSaveApiKey() {
-  const key = els.apiKeyInput.value.trim();
-  if (!key) {
-    showToast("Please enter a valid API key.", true);
+async function handleSaveApiKey() {
+  const provider = appState.selectedAiProvider || 'gemini';
+  const modelTier = appState.selectedAiTier || 'fast';
+  const inputEl = document.getElementById('api-key-input');
+  const key = inputEl ? inputEl.value.trim() : '';
+  const statusEl = document.getElementById('ai-test-result');
+  if (statusEl) statusEl.style.display = 'none';
+
+  const btn = document.getElementById('btn-save-ai-key');
+  if (btn) btn.disabled = true;
+
+  try {
+    const res = await apiClient.saveProfileAiKey(provider, modelTier, key);
+    if (res && res.aiConfig) {
+      appState.aiConfig = res.aiConfig;
+      appState.selectedAiProvider = res.aiConfig.provider;
+      appState.selectedAiTier = res.aiConfig.modelTier;
+      appState.hasApiKey = !!(res.aiConfig.hasCustomApiKey || res.aiConfig.starterKeyAvailable);
+      appState.apiKeyStatus = {
+        hasPersonalKey: !!res.aiConfig.hasCustomApiKey,
+        hasSharedKey: !!res.aiConfig.starterKeyAvailable,
+        activeKeyType: res.aiConfig.hasCustomApiKey ? 'personal' : (res.aiConfig.starterKeyAvailable ? 'shared' : 'none')
+      };
+    }
+    if (inputEl) inputEl.value = '';
+    updateApiBadge();
+    showToast('AI configuration encrypted and saved.');
+  } catch (err) {
+    showToast('Failed to save AI configuration: ' + err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/**
+ * Live Test Key against Google Gemini, OpenAI, or Anthropic
+ */
+async function handleTestApiKey() {
+  const provider = appState.selectedAiProvider || 'gemini';
+  const modelTier = appState.selectedAiTier || 'fast';
+  const inputEl = document.getElementById('api-key-input');
+  const key = inputEl ? inputEl.value.trim() : '';
+  const statusEl = document.getElementById('ai-test-result');
+  const btn = document.getElementById('btn-test-ai-key');
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Testing...';
+  }
+  if (statusEl) statusEl.style.display = 'none';
+
+  try {
+    const res = await apiClient.testProfileAiKey(provider, modelTier, key);
+    const meta = AI_PROVIDER_META[res.provider] || { name: res.provider };
+    if (statusEl) {
+      statusEl.className = 'mhdv-inline-status status-ok';
+      statusEl.textContent = `Connection verified with ${meta.name} (${res.modelUsed}).`;
+      statusEl.style.display = 'block';
+    }
+    showToast(`${meta.name} API key verified!`);
+  } catch (err) {
+    if (statusEl) {
+      statusEl.className = 'mhdv-inline-status status-err';
+      statusEl.textContent = err.message;
+      statusEl.style.display = 'block';
+    }
+    showToast('Key test failed: ' + err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Test Key';
+    }
+  }
+}
+
+/**
+ * Remove personal BYOK API Key (reverts to Starter Key)
+ */
+async function handleDeleteApiKey() {
+  const statusEl = document.getElementById('ai-test-result');
+  if (statusEl) statusEl.style.display = 'none';
+
+  const btn = document.getElementById('btn-remove-ai-key');
+  if (btn) btn.disabled = true;
+
+  try {
+    const res = await apiClient.deleteProfileAiKey();
+    if (res && res.aiConfig) {
+      appState.aiConfig = res.aiConfig;
+      appState.selectedAiProvider = res.aiConfig.provider || 'gemini';
+      appState.selectedAiTier = res.aiConfig.modelTier || 'fast';
+      appState.hasApiKey = !!(res.aiConfig.hasCustomApiKey || res.aiConfig.starterKeyAvailable);
+      appState.apiKeyStatus = {
+        hasPersonalKey: false,
+        hasSharedKey: !!res.aiConfig.starterKeyAvailable,
+        activeKeyType: res.aiConfig.starterKeyAvailable ? 'shared' : 'none'
+      };
+    }
+    const inputEl = document.getElementById('api-key-input');
+    if (inputEl) inputEl.value = '';
+    updateApiBadge();
+    showToast('Personal key removed. Reverted to starter key.');
+  } catch (err) {
+    showToast('Failed to remove API key: ' + err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function handleExportAccountData() {
+  showToast('Preparing JSON export...');
+  window.location.href = '/api/account/export';
+}
+
+function handleDeleteConfirmInput() {
+  const inputEl = document.getElementById('delete-account-confirm');
+  const btn = document.getElementById('btn-delete-account');
+  if (!inputEl || !btn) return;
+  btn.disabled = inputEl.value.trim() !== 'DELETE';
+}
+
+async function handleDeleteAccount() {
+  const inputEl = document.getElementById('delete-account-confirm');
+  const docsCheck = document.getElementById('delete-account-drive-docs');
+  const btn = document.getElementById('btn-delete-account');
+  if (!inputEl || inputEl.value.trim() !== 'DELETE') {
+    showToast('Please type DELETE to confirm account deletion.', true);
     return;
   }
 
-  showLoader("Saving API key...", "Storing personal credentials securely in Google Apps Script");
-
-  google.script.run
-    .withSuccessHandler(res => {
-      hideLoader();
-      appState.hasApiKey = true;
-      if (res && res.apiKeyStatus) {
-        appState.apiKeyStatus = res.apiKeyStatus;
-      } else {
-        appState.apiKeyStatus = { hasPersonalKey: true, hasSharedKey: false, activeKeyType: 'personal' };
-      }
-      updateApiBadge();
-      showToast("Personal Gemini API key saved securely!");
-    })
-    .withFailureHandler(err => {
-      hideLoader();
-      showToast("Failed to save API Key: " + err.message, true);
-    })
-    .saveApiKey(key);
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Deleting Account...';
+  }
+  try {
+    await apiClient.deleteAccount('DELETE', !!(docsCheck && docsCheck.checked));
+    window.location.href = '/?account_deleted=true';
+  } catch (err) {
+    showToast('Failed to delete account: ' + err.message, true);
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Permanently Delete My Account';
+    }
+  }
 }
 
 /**
- * Delete API Key from PropertiesService
- */
-function handleDeleteApiKey() {
-  showLoader("Clearing personal API key...", "Removing personal credentials from Google Apps Script");
-
-  google.script.run
-    .withSuccessHandler(res => {
-      hideLoader();
-      if (res && res.apiKeyStatus) {
-        appState.apiKeyStatus = res.apiKeyStatus;
-        appState.hasApiKey = res.apiKeyStatus.activeKeyType !== 'none';
-      } else {
-        appState.hasApiKey = false;
-        appState.apiKeyStatus = { hasPersonalKey: false, hasSharedKey: false, activeKeyType: 'none' };
-      }
-      updateApiBadge();
-      if (appState.apiKeyStatus.activeKeyType === 'shared') {
-        showToast("Personal key cleared. Reverted to shared starter key.");
-      } else {
-        showToast("Personal Gemini API key cleared.");
-      }
-    })
-    .withFailureHandler(err => {
-      hideLoader();
-      showToast("Failed to delete API Key: " + err.message, true);
-    })
-    .deleteApiKey();
-}
-
-/**
- * Generate Meal Plan using Gemini API
+ * Generate Meal Plan using Unified Multi-Provider AI
  */
 function handleGenerateMealPlan() {
   const reusedList = Array.from(appState.reusedRecipes);
@@ -1877,10 +2141,10 @@ function handleGenerateMealPlan() {
 
   if (reusedList.length + lockedList.length < count && !appState.hasApiKey) {
     if (appState.authenticated) {
-      showToast("Please configure an API Key in Settings first.", true);
-      switchView('settings');
+      showToast("Please configure an API Key in Profile & Settings first.", true);
+      switchView('profile');
     } else {
-      showToast("Gemini API key is not configured.", true);
+      showToast("AI API key is not configured.", true);
     }
     return;
   }
@@ -1890,17 +2154,17 @@ function handleGenerateMealPlan() {
   if (lockedList.length > 0 || reusedList.length > 0) {
     const keptCount = Math.min(count, lockedList.length + reusedList.length);
     const neededNew = Math.max(0, count - keptCount);
-    subtext = `Keeping ${keptCount} locked/reused dishes + generating ${neededNew} new dishes (scaling for ${els.prefDiners.value || 4} diners).`;
+    subtext = `Keeping ${keptCount} locked/reused dishes + generating ${neededNew} new dishes (scaling for ${(els.prefDiners && els.prefDiners.value) || 4} diners).`;
   } else {
     subtext = usingShared
-      ? `Generating ${count} dinner recipes using shared starter key. Scaling for ${els.prefDiners.value || 4} diners (10-15s).`
-      : `Generating ${count} dinner recipes. Scaling ingredients for ${els.prefDiners.value || 4} diners (10-15s).`;
+      ? `Generating ${count} dinner recipes using shared starter key. Scaling for ${(els.prefDiners && els.prefDiners.value) || 4} diners (10-15s).`
+      : `Generating ${count} dinner recipes. Scaling ingredients for ${(els.prefDiners && els.prefDiners.value) || 4} diners (10-15s).`;
   }
 
   showLoader("Preparing Meal Plan...", subtext);
 
-  google.script.run
-    .withSuccessHandler(res => {
+  apiClient.generateMealPlanServer(count, planPreferences, reusedList, selectedTagsList, lockedList, pantryList)
+    .then(res => {
       hideLoader();
       appState.db = res.db;
       appState.reusedRecipes.clear();
@@ -1911,11 +2175,10 @@ function handleGenerateMealPlan() {
       renderMealPlan();
       showToast("Meal plan generated successfully!");
     })
-    .withFailureHandler(err => {
+    .catch(err => {
       hideLoader();
       showToast("Generation failed: " + err.message, true);
-    })
-    .generateMealPlanServer(count, planPreferences, reusedList, selectedTagsList, lockedList, pantryList);
+    });
 }
 
 /**
@@ -2166,9 +2429,10 @@ function handleRemoveRecipeFromPlan(event, idx) {
   showToast(removedRecipe ? `Removed "${removedRecipe.name}" from plan.` : "Removed meal from plan.");
 
   // Persist updated plan to server
-  google.script.run
-    .withFailureHandler(err => console.error("Failed to sync plan update: " + err.message))
-    .saveActiveMealPlanServer(appState.db.mealPlan.recipes);
+  if (appState.authenticated) {
+    apiClient.saveActiveMealPlanServer(appState.db.mealPlan.recipes)
+      .catch(err => console.error("Failed to sync plan update: " + err.message));
+  }
 }
 
 /**
@@ -2247,18 +2511,17 @@ function handleExecutePlan() {
 
   showLoader("Executing Workflow...", "Generating Google Docs for each recipe, scheduling calendar events, and compiling consolidated shopping list inside the folders in your Google Drive.");
 
-  google.script.run
-    .withSuccessHandler(res => {
+  apiClient.approveMealPlanServer(approvedList)
+    .then(res => {
       hideLoader();
       appState.db = res.db;
       renderMealPlan();
       showToast("Workspace pipeline completed successfully!");
     })
-    .withFailureHandler(err => {
+    .catch(err => {
       hideLoader();
       showToast("Execution failed: " + err.message, true);
-    })
-    .approveMealPlanServer(approvedList);
+    });
 }
 
 /**
@@ -2474,8 +2737,8 @@ function handleToggleFavorite(event, recipeName, recipeObjOrIdx) {
   }
 
   // Call server to persist favorite status in Drive DB
-  google.script.run
-    .withSuccessHandler(res => {
+  apiClient.toggleFavoriteRecipeServer(recipeName, newIsFav, recipeObj)
+    .then(res => {
       if (res && res.recipeRatings) {
         appState.historyData.ratings = res.recipeRatings;
         appState.db.recipeRatings = res.recipeRatings;
@@ -2485,10 +2748,9 @@ function handleToggleFavorite(event, recipeName, recipeObjOrIdx) {
         appState.db.recipeLibrary = res.recipeLibrary;
       }
     })
-    .withFailureHandler(err => {
+    .catch(err => {
       showToast("Failed to save favorite: " + err.message, true);
-    })
-    .toggleFavoriteRecipeServer(recipeName, newIsFav, recipeObj);
+    });
 }
 
 /**
@@ -2575,15 +2837,14 @@ function handleQuickAddToPlan(event, recipeName) {
   appState.db.mealPlan.approved = false;
 
   // Persist updated plan to server
-  google.script.run
-    .withSuccessHandler(res => {
-      showToast(`✓ Added "${recipe.name}" to your active meal plan!`);
+  apiClient.saveActiveMealPlanServer(appState.db.mealPlan.recipes)
+    .then(() => {
+      showToast(`Added "${recipe.name}" to your active meal plan!`);
       switchView('planner');
     })
-    .withFailureHandler(err => {
+    .catch(err => {
       showToast("Error updating meal plan: " + err.message, true);
-    })
-    .saveActiveMealPlanServer(appState.db.mealPlan.recipes);
+    });
 }
 
 /**
@@ -2597,16 +2858,15 @@ function loadHistoryData() {
       </div>
     `;
 
-  google.script.run
-    .withSuccessHandler(onHistoryLoaded)
-    .withFailureHandler(err => {
+  apiClient.getRecipeHistory()
+    .then(onHistoryLoaded)
+    .catch(err => {
       els.historyContainer.innerHTML = `
-          <div style="color:var(--error); padding: 16px; font-size:14px; background:rgba(239,68,68,0.05); border: 1px solid rgba(239,68,68,0.15); border-radius:8px;">
-            ⚠️ Failed to load recipe history: ${err.message}
+          <div style="color:var(--error); padding: 16px; font-size:14px; background:var(--mhdv-danger-soft); border: 1px solid rgba(192,57,43,0.2); border-radius:8px;">
+            Failed to load recipe history: ${escapeHtml(err.message)}
           </div>
         `;
-    })
-    .getRecipeHistory();
+    });
 }
 
 /**
@@ -2723,10 +2983,10 @@ function handleCreateRecipeDoc(event, recipeName) {
 
   showToast(`Creating Google Doc for "${recipeName}"...`);
 
-  google.script.run
-    .withSuccessHandler(function (res) {
+  apiClient.createRecipeDocServer(recipeName)
+    .then(function (res) {
       if (res && res.success && res.docUrl) {
-        showToast(`✓ Google Doc created for "${recipeName}"!`);
+        showToast(`Google Doc created for "${recipeName}"!`);
         if (appState.historyData && appState.historyData.library && appState.historyData.library[recipeName]) {
           appState.historyData.library[recipeName].docUrl = res.docUrl;
           appState.historyData.library[recipeName].docId = res.docId;
@@ -2741,14 +3001,13 @@ function handleCreateRecipeDoc(event, recipeName) {
         showToast("Could not create recipe document.", true);
       }
     })
-    .withFailureHandler(function (err) {
+    .catch(function (err) {
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = originalHtml;
       }
       showToast("Error creating recipe document: " + err.message, true);
-    })
-    .createRecipeDocServer(recipeName);
+    });
 }
 
 /**
@@ -3045,7 +3304,10 @@ function checkUrlParams() {
   try {
     const urlParams = new URLSearchParams(window.location.search);
     if (urlParams.get('logged_in') === 'true') {
-      showToast('✓ Successfully signed in with Google!', false, 4000);
+      showToast('Successfully signed in with Google!', false, 4000);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } else if (urlParams.get('account_deleted') === 'true') {
+      showToast('Your account and Meal Planner data have been deleted.', false, 6000);
       window.history.replaceState({}, document.title, window.location.pathname);
     } else if (urlParams.get('error')) {
       const err = urlParams.get('error');

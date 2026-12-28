@@ -1,13 +1,16 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <head>
-  <base target="_top">
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
-  <title>Meal Planning Assistant</title>
-  <link rel="icon"
-    href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E🍽️%3C/text%3E%3C/svg%3E">
-  <!-- Include Premium CSS Stylesheet -->
+  <title>Meal Planner · Mile High Data Viz</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/mhdv-logo.png') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
+  <!-- Canonical MHDV Design System Tokens & App Stylesheet -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/mhdv-tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
   {% if ga_measurement_id %}
   <!-- Google tag (gtag.js) -->
@@ -21,732 +24,806 @@
     });
   </script>
   {% endif %}
-
 </head>
 
-<body class="{% if not (authenticated and user) %}logged-out{% endif %}">
+<body class="{% if not (authenticated and user) %}logged-out{% endif %} env-{{ app_env }}">
 
-  <div class="app-container">
-    <!-- Header Area -->
-    <header>
-      <div class="brand" onclick="switchView('welcome')" role="button" tabindex="0" title="Return to Welcome"
-        aria-label="Meal Planning Assistant Home">
-        <span class="brand-icon">🍽️</span>
-        <h1>Meal Planning Assistant</h1>
-      </div>
-      <div class="header-right-tools">
-        <nav class="nav-desktop">
-          {% if authenticated and user %}
-          <button class="nav-tab" data-view="planner">🗓️ Planner</button>
-          <button class="nav-tab" data-view="history">📜 History</button>
-          <button class="nav-tab" data-view="preferences">❤️ Preferences</button>
-          <button class="nav-tab" data-view="settings">⚙️ Settings</button>
-          {% endif %}
-        </nav>
-        <div class="auth-container">
-          {% if authenticated and user %}
-          <div class="user-badge" title="Signed in as {{ user.email }}">
-            {% if user.picture %}
-            <img src="{{ user.picture }}" alt="{{ user.name }}" class="user-avatar">
-            {% else %}
-            <span>👤</span>
-            {% endif %}
-            <span style="font-size: 13px; font-weight: 500;">{{ user.name or user.email }}</span>
-            <a href="{{ url_for('views.auth_logout') }}" class="btn-signout" title="Sign out">Sign Out</a>
-          </div>
-          {% else %}
-          <a href="{{ url_for('views.auth_login') }}" class="btn-google" title="Sign in with Google">
-            <svg width="16" height="16" viewBox="0 0 24 24" style="vertical-align: middle;">
-              <path fill="#4285F4"
-                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-              <path fill="#34A853"
-                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z" />
-              <path fill="#FBBC05"
-                d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z" />
-              <path fill="#EA4335"
-                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
-            </svg>
-            <span>Sign In</span>
-          </a>
-          {% endif %}
-        </div>
-      </div>
-    </header>
+  {% if app_env == 'dev' %}
+  <div class="mhdv-dev-banner" role="status">
+    DEV PORTAL — Review Environment (Changes do not affect Production data)
+  </div>
+  {% endif %}
 
-    <!-- Main Content Views -->
-    <main>
+  <!-- Mobile Top Header (< 1024px) -->
+  <div class="mhdv-mobile-header">
+    <button type="button" class="mhdv-mobile-menu-btn" onclick="toggleMobileSidebar()" aria-label="Open navigation menu" aria-expanded="false" id="mobile-menu-btn">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="3" y1="6" x2="21" y2="6"></line>
+        <line x1="3" y1="12" x2="21" y2="12"></line>
+        <line x1="3" y1="18" x2="21" y2="18"></line>
+      </svg>
+    </button>
+    <div class="mhdv-mobile-brand" onclick="switchView('welcome')" role="button" tabindex="0">
+      <span class="mhdv-logo-badge mhdv-logo-badge-sm">
+        <img src="{{ url_for('static', filename='img/mhdv-logo.png') }}" alt="MHDV">
+      </span>
+      <span class="mhdv-mobile-title">Meal Planner</span>
+    </div>
+    <div class="mhdv-mobile-spacer"></div>
+  </div>
 
-      <!-- LOADING SCREEN OVERLAY -->
-      <div class="loading-overlay" id="loader">
-        <div class="loader"></div>
-        <div class="loading-text" id="loading-title">Loading...</div>
-        <div class="loading-subtext" id="loading-subtext">Please wait while we set up the application.</div>
+  <!-- Mobile Sidebar Backdrop -->
+  <div class="mhdv-sidebar-backdrop" id="sidebar-backdrop" onclick="closeMobileSidebar()" aria-hidden="true"></div>
+
+  <!-- MHDV Left Sidebar App Shell -->
+  <div class="mhdv-shell">
+
+    <!-- SIDEBAR (264px Desktop, Off-Canvas Drawer Mobile) -->
+    <aside class="mhdv-sidebar" id="app-sidebar" aria-label="Application navigation">
+      <!-- Brand Header -->
+      <div class="mhdv-sidebar-brand">
+        <button type="button" class="mhdv-sidebar-brand-btn" onclick="switchView('welcome')" title="Meal Planner Home">
+          <span class="mhdv-logo-badge">
+            <img src="{{ url_for('static', filename='img/mhdv-logo.png') }}" alt="Mile High Data Viz">
+          </span>
+          <span class="mhdv-brand-lockup">
+            <span class="mhdv-brand-name">Meal Planner</span>
+          </span>
+        </button>
+        <a href="https://www.milehighdataviz.com" target="_blank" rel="noopener noreferrer" class="mhdv-brand-domain">milehighdataviz.com</a>
       </div>
 
-      <!-- VIEW: WELCOME (Landing View) -->
-      <div class="view active" id="welcome-view">
-        <div class="panel welcome-hero">
-          <div class="welcome-hero-content">
-            <h2 class="welcome-title">Hello!</h2>
-            <p class="welcome-lead">
-              I'm your intelligent meal planning assistant - here to help plan meals, grocery lists, and keep it all
-              synced to your calendar. This app allows you to specify dietary needs and preferences to generate
-              customized dinners for your family.
-              <br>
-              This app was developed by Phil at <a href="https://milehighdataviz.com" target="_blank">Mile High Data
-                Viz</a>.
-            </p>
-          </div>
-        </div>
+      <!-- Primary Navigation -->
+      <nav class="mhdv-sidebar-nav" aria-label="Primary">
+        <div class="mhdv-nav-group-label">Workspace</div>
+        <button type="button" class="mhdv-nav-item nav-tab active" data-view="welcome">
+          <svg class="mhdv-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+            <polyline points="9 22 9 12 15 12 15 22"></polyline>
+          </svg>
+          <span>Home</span>
+        </button>
+
+        <button type="button" class="mhdv-nav-item nav-tab" data-view="planner">
+          <svg class="mhdv-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="16" y1="2" x2="16" y2="6"></line>
+            <line x1="8" y1="2" x2="8" y2="6"></line>
+            <line x1="3" y1="10" x2="21" y2="10"></line>
+          </svg>
+          <span>Planner</span>
+          <span class="mhdv-ai-pill">AI</span>
+        </button>
 
         {% if authenticated and user %}
-        <div class="welcome-grid">
-          <!-- Step 1: Getting Started -->
-          <div class="welcome-card" onclick="switchView('settings')" role="button" tabindex="0">
-            <div class="welcome-card-header">
-              <span class="welcome-step-num">Step 1</span>
-              <span class="welcome-card-icon">⚙️</span>
-            </div>
-            <h3 class="welcome-card-title">Getting Started</h3>
-            <p class="welcome-card-desc">
-              Go to the <strong>Settings</strong> page to confirm you have an active API key connected.</p>
-            <button class="welcome-card-btn" type="button" onclick="event.stopPropagation(); switchView('settings');">
-              Configure Settings <span>→</span>
-            </button>
-          </div>
+        <button type="button" class="mhdv-nav-item nav-tab" data-view="history">
+          <svg class="mhdv-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+          </svg>
+          <span>Recipes &amp; History</span>
+        </button>
 
-          <!-- Step 2: Setting Preferences -->
-          <div class="welcome-card" onclick="switchView('preferences')" role="button" tabindex="0">
-            <div class="welcome-card-header">
-              <span class="welcome-step-num">Step 2</span>
-              <span class="welcome-card-icon">❤️</span>
-            </div>
-            <h3 class="welcome-card-title">Setting Preferences</h3>
-            <p class="welcome-card-desc">
-              Set your <strong>Preferences</strong> for allergies, preferred cuisines, diner count, and meal times.</p>
-            <button class="welcome-card-btn" type="button"
-              onclick="event.stopPropagation(); switchView('preferences');">
-              Set Preferences <span>→</span>
-            </button>
-          </div>
+        <button type="button" class="mhdv-nav-item nav-tab" data-view="preferences">
+          <svg class="mhdv-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+          <span>Preferences</span>
+        </button>
 
-          <!-- Step 3: Generating Meal Plans -->
-          <div class="welcome-card" onclick="switchView('planner')" role="button" tabindex="0">
-            <div class="welcome-card-header">
-              <span class="welcome-step-num">Step 3</span>
-              <span class="welcome-card-icon">🗓️</span>
-            </div>
-            <h3 class="welcome-card-title">Generate Meal Plans</h3>
-            <p class="welcome-card-desc">
-              Use the <strong>Planner</strong> tab to generate customized dinners - creating a shopping list and
-              calendar events for each meal.</p>
-            <button class="welcome-card-btn" type="button" onclick="event.stopPropagation(); switchView('planner');">
-              Open Planner <span>→</span>
-            </button>
-          </div>
+        <div class="mhdv-nav-divider"></div>
+        <div class="mhdv-nav-group-label">Account</div>
 
-          <!-- Step 4: Reviewing Past Meals -->
-          <div class="welcome-card" onclick="switchView('history')" role="button" tabindex="0">
-            <div class="welcome-card-header">
-              <span class="welcome-step-num">Step 4</span>
-              <span class="welcome-card-icon">📜</span>
-            </div>
-            <div class="welcome-card-title-row">
-              <h3 class="welcome-card-title">Review Past Meals</h3>
-            </div>
-            <p class="welcome-card-desc">
-              Use the <strong>History</strong> tab to review previous recipes, add recipes to a 'Favorites' list, and
-              re-use recipes.
-            </p>
-            <button class="welcome-card-btn" type="button" onclick="event.stopPropagation(); switchView('history');">
-              Explore History <span>→</span>
-            </button>
+        <button type="button" class="mhdv-nav-item nav-tab" data-view="profile">
+          <svg class="mhdv-nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+            <circle cx="12" cy="7" r="4"></circle>
+          </svg>
+          <span>Profile &amp; Settings</span>
+        </button>
+        {% endif %}
+      </nav>
+
+      <!-- Sidebar Status Strip -->
+      <div class="mhdv-sidebar-status">
+        <div class="mhdv-status-row" id="sidebar-workspace-status">
+          <span class="mhdv-status-dot {% if authenticated and user %}dot-success{% else %}dot-warning{% endif %}"></span>
+          <span class="mhdv-status-text">{% if authenticated and user %}Drive &amp; Calendar Sync{% else %}Guest Mode (Read-Only){% endif %}</span>
+        </div>
+        {% if authenticated and user %}
+        <button type="button" class="mhdv-status-row mhdv-status-row-btn" id="sidebar-ai-status" onclick="openProfileAiSettings()" title="Configure AI Provider & API Key">
+          <span class="mhdv-status-dot dot-warning" id="sidebar-ai-dot"></span>
+          <span class="mhdv-status-text" id="sidebar-ai-label">Checking AI Key...</span>
+        </button>
+        {% else %}
+        <div class="mhdv-status-row" id="sidebar-ai-status">
+          <span class="mhdv-status-dot dot-warning" id="sidebar-ai-dot"></span>
+          <span class="mhdv-status-text" id="sidebar-ai-label">Starter AI Active</span>
+        </div>
+        {% endif %}
+      </div>
+
+      <!-- Sidebar User Footer -->
+      <div class="mhdv-sidebar-footer">
+        {% if authenticated and user %}
+        <div class="mhdv-user-row">
+          {% if user.picture %}
+          <img src="{{ user.picture }}" alt="{{ user.name }}" class="mhdv-user-avatar">
+          {% else %}
+          <span class="mhdv-user-initials" aria-hidden="true">{{ (user.name or user.email or 'U')[0]|upper }}</span>
+          {% endif %}
+          <div class="mhdv-user-meta">
+            <div class="mhdv-user-name" id="sidebar-user-name">{{ user.name or user.email }}</div>
+            <div class="mhdv-user-email" id="sidebar-user-email">{{ user.email }}</div>
           </div>
+          <button type="button" class="mhdv-signout-icon-btn" onclick="handleSignOut()" title="Sign out" aria-label="Sign out">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+          </button>
         </div>
         {% else %}
-        <!-- Informational Panel for Logged Out Users -->
-        <div class="panel welcome-auth-panel">
-          <div class="welcome-auth-content">
-            <h3 class="welcome-auth-title">Sign In to Unlock the Full Meal Planner</h3>
-            <p class="welcome-auth-lead">
-              To get the most out of this app, please use the <strong>Google Sign In</strong> button in the top
-              right corner.
-            </p>
+        <a href="{{ url_for('views.auth_login') }}" class="mhdv-sidebar-signin-btn">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z" />
+            <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z" />
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
+          </svg>
+          <span>Sign In with Google</span>
+        </a>
+        {% if dev_mock_auth_enabled %}
+        <button type="button" class="mhdv-sidebar-dev-signin-btn" onclick="handleDevMockSignIn()">
+          Local Dev Sign-In
+        </button>
+        {% endif %}
+        {% endif %}
+      </div>
+    </aside>
 
-            <div class="welcome-benefits-card">
-              <h4 class="welcome-benefits-heading">Once signed in, you can:</h4>
-              <ul class="welcome-benefits-list">
-                <li class="benefit-item">
-                  <span class="benefit-icon">🍽️</span>
-                  <div class="benefit-text">
-                    <strong>Create a Meal Plan</strong>
-                    <span>Generate customized dinner plans tailored specifically to your household size,
-                      allergies, and cuisine preferences.</span>
-                  </div>
-                </li>
-                <li class="benefit-item">
-                  <span class="benefit-icon">📅</span>
-                  <div class="benefit-text">
-                    <strong>Send Recipes to Your Calendar</strong>
-                    <span>Schedule recipe events directly onto your Google Calendar, along with a complete grocery
-                      list.</span>
-                  </div>
-                </li>
-                <li class="benefit-item">
-                  <span class="benefit-icon">📜</span>
-                  <div class="benefit-text">
-                    <strong>View Your Recipe History</strong>
-                    <span>Browse past dinners, mark favorite recipes, and easily re-use recipes in
-                      future meal plans.</span>
-                  </div>
-                </li>
-              </ul>
+    <!-- MAIN COLUMN -->
+    <div class="mhdv-main-column">
+      <main class="mhdv-main-content">
+
+        <!-- LOADING SCREEN OVERLAY -->
+        <div class="loading-overlay" id="loader">
+          <div class="loader"></div>
+          <div class="loading-text" id="loading-title">Loading...</div>
+          <div class="loading-subtext" id="loading-subtext">Please wait while we set up the application.</div>
+        </div>
+
+        <!-- VIEW: WELCOME / LANDING -->
+        <div class="view active" id="welcome-view">
+          {% if authenticated and user %}
+          <div class="mhdv-page-header">
+            <div>
+              <h1 class="mhdv-page-title">Welcome back, {{ (user.name or 'Chef').split(' ')[0] }}</h1>
+              <p class="mhdv-page-subtitle">Plan customized dinners, organize 5-aisle grocery lists, and sync directly to Google Calendar.</p>
+            </div>
+            <div class="mhdv-page-actions">
+              <button type="button" class="btn" onclick="switchView('planner')">Open Planner &rarr;</button>
+            </div>
+          </div>
+
+          <div class="welcome-grid">
+            <div class="welcome-card" onclick="switchView('profile')" role="button" tabindex="0">
+              <div class="welcome-card-header">
+                <span class="welcome-step-num">Step 1</span>
+              </div>
+              <h3 class="welcome-card-title">Configure Profile &amp; AI</h3>
+              <p class="welcome-card-desc">Verify your AI provider (Google Gemini, OpenAI, or Anthropic) or use the built-in starter key in <strong>Profile &amp; Settings</strong>.</p>
+              <button class="welcome-card-btn" type="button" onclick="event.stopPropagation(); switchView('profile');">
+                Profile &amp; Settings <span>&rarr;</span>
+              </button>
             </div>
 
-            <div class="welcome-guest-notice">
-              <div class="guest-notice-header">
-                <span class="guest-notice-icon">💡</span>
-                <div class="guest-notice-body">
-                  <h4 class="guest-notice-title">Want to explore without signing in?</h4>
-                  <p class="guest-notice-desc">
-                    You can visit the Planner view to generate a sample meal plan. Doing so won't save this plan or add
-                    events to your Google Calendar.
-                  </p>
-                </div>
+            <div class="welcome-card" onclick="switchView('preferences')" role="button" tabindex="0">
+              <div class="welcome-card-header">
+                <span class="welcome-step-num">Step 2</span>
               </div>
-              <div class="guest-notice-actions">
-                <button type="button" class="btn btn-secondary welcome-guest-btn" onclick="switchView('planner')">
-                  <span>Open Planner (Guest Mode)</span>
-                  <span>→</span>
+              <h3 class="welcome-card-title">Set Dietary Preferences</h3>
+              <p class="welcome-card-desc">Configure allergies, dietary goals, preferred cuisines, household diner count, and calendar times.</p>
+              <button class="welcome-card-btn" type="button" onclick="event.stopPropagation(); switchView('preferences');">
+                Edit Preferences <span>&rarr;</span>
+              </button>
+            </div>
+
+            <div class="welcome-card" onclick="switchView('planner')" role="button" tabindex="0">
+              <div class="welcome-card-header">
+                <span class="welcome-step-num">Step 3</span>
+              </div>
+              <h3 class="welcome-card-title">Generate Meal Plans</h3>
+              <p class="welcome-card-desc">Use the <strong>Planner</strong> to generate weekly dinners, lock or reroll dishes, and publish your calendar and grocery list.</p>
+              <button class="welcome-card-btn" type="button" onclick="event.stopPropagation(); switchView('planner');">
+                Open Planner <span>&rarr;</span>
+              </button>
+            </div>
+
+            <div class="welcome-card" onclick="switchView('history')" role="button" tabindex="0">
+              <div class="welcome-card-header">
+                <span class="welcome-step-num">Step 4</span>
+              </div>
+              <h3 class="welcome-card-title">Review Past Meals</h3>
+              <p class="welcome-card-desc">Browse your recipe library, star family favorites, import custom recipes, and create on-demand Google Docs.</p>
+              <button class="welcome-card-btn" type="button" onclick="event.stopPropagation(); switchView('history');">
+                Explore History <span>&rarr;</span>
+              </button>
+            </div>
+          </div>
+          {% else %}
+          <!-- Standard MHDV Public Sign-In / Guest Landing Card -->
+          <div class="mhdv-auth-landing">
+            <div class="mhdv-auth-card">
+              <div class="mhdv-auth-card-accent"></div>
+              <div class="mhdv-auth-card-body">
+                <div class="mhdv-auth-brand-row">
+                  <span class="mhdv-logo-badge mhdv-logo-badge-lg">
+                    <img src="{{ url_for('static', filename='img/mhdv-logo.png') }}" alt="Mile High Data Viz">
+                  </span>
+                  <div>
+                    <h1 class="mhdv-auth-title">Meal Planner</h1>
+                    <p class="mhdv-auth-subtitle">by <a href="https://www.milehighdataviz.com" target="_blank" rel="noopener noreferrer">Mile High Data Viz</a></p>
+                  </div>
+                </div>
+
+                <p class="mhdv-auth-lead">
+                  AI-powered dinner planning, 5-aisle consolidated grocery checklists, and automated Google Calendar scheduling tailored to your household.
+                </p>
+
+                <ul class="mhdv-auth-benefits">
+                  <li>
+                    <strong>Tailored Meal Plans:</strong> Scaled to your diners, allergies, and preferred cuisines with Google Gemini, OpenAI, or Anthropic.
+                  </li>
+                  <li>
+                    <strong>Send Recipes to Your Calendar:</strong> Schedule dinner events and a morning grocery checklist straight to Google Calendar.
+                  </li>
+                  <li>
+                    <strong>View Your Recipe History:</strong> Save favorites, import personal recipes, and generate on-demand Google Docs.
+                  </li>
+                </ul>
+
+                <div class="mhdv-auth-actions">
+                  <a href="{{ url_for('views.auth_login') }}" class="mhdv-google-cta-btn">
+                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z" />
+                      <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z" />
+                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
+                    </svg>
+                    <span>Continue with Google</span>
+                  </a>
+
+                  <button type="button" class="btn btn-secondary mhdv-full-btn" onclick="switchView('planner')">
+                    Try Planner in Guest Mode &rarr;
+                  </button>
+
+                  {% if dev_mock_auth_enabled %}
+                  <div class="mhdv-auth-divider"><span>Local Development</span></div>
+                  <button type="button" class="btn btn-ghost mhdv-full-btn" onclick="handleDevMockSignIn()">
+                    Local Dev Sign-In (Offline Mock)
+                  </button>
+                  {% endif %}
+                </div>
+
+                <p class="mhdv-auth-guest-footnote">
+                  Guest Mode lets you generate sample dinner plans, but won't save plans or add events to your Google Calendar until you sign in.
+                </p>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- VIEW: PLANNER -->
+        <div class="view" id="planner-view">
+          <div class="mhdv-page-header">
+            <div>
+              <h1 class="mhdv-page-title">Meal Planner</h1>
+              <p class="mhdv-page-subtitle">Generate tailored dinners, customize selections, and schedule directly to Google Calendar.</p>
+            </div>
+            <div class="mhdv-page-actions">
+              <button type="button" class="btn" onclick="handleGenerateMealPlan()">Generate Dinner Plan</button>
+            </div>
+          </div>
+
+          {% if not (authenticated and user) %}
+          <div class="guest-planner-banner">
+            <div class="guest-banner-left">
+              <div>
+                <strong>Guest Mode:</strong> You can generate sample meal plans, but saving preferences, scaling diners, Google Calendar sync, and recipe history require signing in with Google.
+              </div>
+            </div>
+            <a href="{{ url_for('views.auth_login') }}" class="btn btn-sm">Sign In</a>
+          </div>
+          {% endif %}
+
+          <div class="panel">
+            <div class="form-group" style="margin-bottom: 20px;">
+              <h2 class="panel-title" style="margin-bottom: 6px;">Build Your Meal Plan</h2>
+              <label for="plan-preferences-input">Preferences for this week's plan</label>
+              <div class="input-desc">Input specific ideas, cravings, or schedule needs for this meal plan.</div>
+              <textarea id="plan-preferences-input" rows="2" style="min-height: 72px;"
+                placeholder="e.g., I'd like one pizza night that includes margherita pizza..."></textarea>
+            </div>
+
+            <!-- Quick Presets -->
+            <div class="planner-chips-section">
+              <div class="planner-chips-label">Quick Presets</div>
+              <div class="input-desc" style="margin-top: 4px; margin-bottom: 12px;">
+                Select one or more presets. The planner will incorporate as many as possible across the week.
+              </div>
+              <div class="planner-chips-grid" id="planner-chips-container">
+                <button type="button" class="filter-chip" id="chip-quick" data-tag="quick"
+                  onclick="handleToggleFilterChip('quick')">
+                  <span class="chip-icon">⚡</span>
+                  <span>Quick Meals</span>
+                </button>
+                <button type="button" class="filter-chip" id="chip-one_pot" data-tag="one_pot"
+                  onclick="handleToggleFilterChip('one_pot')">
+                  <span class="chip-icon">🥘</span>
+                  <span>One Pot/Pan</span>
+                </button>
+                <button type="button" class="filter-chip" id="chip-kid_friendly" data-tag="kid_friendly"
+                  onclick="handleToggleFilterChip('kid_friendly')">
+                  <span class="chip-icon">👶</span>
+                  <span>Kid Friendly</span>
+                </button>
+                <button type="button" class="filter-chip" id="chip-slow_cooker" data-tag="slow_cooker"
+                  onclick="handleToggleFilterChip('slow_cooker')">
+                  <span class="chip-icon">🍲</span>
+                  <span>Slow Cooker</span>
                 </button>
               </div>
             </div>
+
+            <div class="planner-generate-bar">
+              <div class="planner-count-wrap">
+                <label for="meal-count-input" style="margin-bottom: 0;">Number of dinners:</label>
+                <input type="number" id="meal-count-input" min="1" max="14" value="4" style="width: 84px;">
+              </div>
+              <button type="button" class="btn" onclick="handleGenerateMealPlan()">Generate Dinner Plan</button>
+            </div>
+
+            <!-- Ephemeral Re-use Staged Notice -->
+            <div id="planner-reuse-notice" class="planner-reuse-notice" style="display: none;"></div>
+          </div>
+
+          <div id="planner-container">
+            <!-- Dynamic meal plan, cards, and execution reports are rendered here -->
           </div>
         </div>
-        {% endif %}
-      </div>
 
-      <!-- VIEW: PLANNER -->
-      <div class="view" id="planner-view">
-        {% if not (authenticated and user) %}
-        <!-- Guest Mode Notice in Planner View -->
-        <div class="guest-planner-banner">
-          <div class="guest-banner-left">
-            <span class="guest-banner-icon">ℹ️</span>
+        <!-- VIEW: RECIPES & HISTORY -->
+        <div class="view" id="history-view">
+          <div class="mhdv-page-header">
             <div>
-              <strong>Guest Mode:</strong> You can generate a meal plan, but scaling the number of diners, setting
-              allergins or preferences, calendar integration, and recipe history are disabled until you sign in.
-            </div>
-          </div>
-        </div>
-        {% endif %}
-
-        <div class="panel" style="margin-bottom: 24px; padding: 24px;">
-          <div class="form-group" style="margin-bottom: 20px;">
-            <h2 class="panel-title" style="margin-bottom: 4px;">Build Your Mealplan</h2>
-            <label for="plan-preferences-input">Preferences for this week's plan</label>
-            <div class="input-desc">Input specific ideas or needs for this meal plan.</div>
-            <textarea id="plan-preferences-input" rows="2" style="min-height: 70px;"
-              placeholder="e.g., I'd like one pizza night that includes margherita pizza..."></textarea>
-          </div>
-
-          <!-- Quick Presets -->
-          <div class="planner-chips-section">
-            <div class="planner-chips-label">⚡ Quick Presets</div>
-            <div class="input-desc" style="margin-top: 4px; margin-bottom: 12px; font-size: 13px;">
-              Select one or more presets. The meal planning app will accommodate as many presets as possible.
-            </div>
-            <div class="planner-chips-grid" id="planner-chips-container">
-              <button type="button" class="filter-chip" id="chip-quick" data-tag="quick"
-                onclick="handleToggleFilterChip('quick')">
-                <span class="chip-icon">⚡</span>
-                <span>Quick Meals</span>
-              </button>
-              <button type="button" class="filter-chip" id="chip-one_pot" data-tag="one_pot"
-                onclick="handleToggleFilterChip('one_pot')">
-                <span class="chip-icon">🥘</span>
-                <span>One Pot/Pan</span>
-              </button>
-              <button type="button" class="filter-chip" id="chip-kid_friendly" data-tag="kid_friendly"
-                onclick="handleToggleFilterChip('kid_friendly')">
-                <span class="chip-icon">👶</span>
-                <span>Kid Friendly</span>
-              </button>
-              <button type="button" class="filter-chip" id="chip-slow_cooker" data-tag="slow_cooker"
-                onclick="handleToggleFilterChip('slow_cooker')">
-                <span class="chip-icon">❄️</span>
-                <span>Slow Cooker</span>
-              </button>
-            </div>
-          </div>
-
-          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
-            <div style="display: flex; align-items: center; gap: 12px;">
-              <label for="meal-count-input"
-                style="margin-bottom: 0; font-size: 14px; text-transform: none; letter-spacing: 0;">Number of dinners
-                to
-                generate:</label>
-              <input type="number" id="meal-count-input" min="1" max="14" value="4" style="width: 80px;">
-            </div>
-            <button class="btn" onclick="handleGenerateMealPlan()"><i class="brand-icon" style="font-size:16px;"></i>
-              Generate Dinner Plan</button>
-          </div>
-
-          <!-- Ephemeral Re-use Staged Notice on Planner Tab -->
-          <div id="planner-reuse-notice" class="planner-reuse-notice" style="display: none;">
-            <!-- Staged past recipes will be listed here -->
-          </div>
-        </div>
-        <div id="planner-container">
-          <!-- Dynamic meal plan, cards, and execution reports are rendered here -->
-        </div>
-      </div>
-
-      <!-- VIEW: HISTORY -->
-      <div class="view" id="history-view">
-        <div class="panel">
-          <div class="history-header-row">
-            <div>
-              <h2 class="panel-title" style="margin-bottom: 4px;">Past Recipes & Family Favorites</h2>
-              <p id="history-desc" style="font-size: 13px; color: var(--text-secondary); margin-bottom: 0;">
-                Review past recipes, star family favorites, and click <strong>+ Add to Plan</strong> to instantly slot
-                staple recipes into your active weekly plan.
+              <h1 class="mhdv-page-title">Recipes &amp; History</h1>
+              <p id="history-desc" class="mhdv-page-subtitle">
+                Review past recipes, star family favorites, and click <strong>Add to Plan</strong> to slot staples into your weekly plan.
               </p>
             </div>
-          </div>
-
-          <!-- History Sub-Navigation Tabs -->
-          <div class="history-subnav">
-            <div class="history-subnav-tabs">
-              <button type="button" class="history-subtab active" id="subtab-history-recent"
-                onclick="switchHistoryTab('recent')">
-                <span class="subtab-icon">📜</span>
-                <span>Full History</span>
-                <span class="subtab-badge" id="badge-recent-count">0</span>
-              </button>
-              <button type="button" class="history-subtab" id="subtab-history-favorites"
-                onclick="switchHistoryTab('favorites')">
-                <span class="subtab-icon">⭐</span>
-                <span>Favorites</span>
-                <span class="subtab-badge" id="badge-favorites-count">0</span>
+            <div class="mhdv-page-actions">
+              <button type="button" class="btn" id="btn-open-import" onclick="openImportRecipeModal()">
+                + Import Recipe
               </button>
             </div>
-            <button type="button" class="btn btn-secondary history-import-btn" id="btn-open-import"
-              onclick="openImportRecipeModal()">
-              <span>📥 Import Recipe</span>
-            </button>
           </div>
 
-          <!-- Staged Re-use & Action Banner in History View -->
-          <div id="history-reuse-banner" class="reuse-banner" style="display: none;">
-            <div class="reuse-banner-content">
-              <span class="reuse-banner-icon">✨</span>
-              <span id="reuse-banner-text"><strong>0 recipes</strong> selected</span>
-            </div>
-            <div class="reuse-banner-actions">
-              <button type="button" class="btn btn-sm btn-gold" onclick="switchView('planner')">🗓️ Open in
-                Planner</button>
-              <button type="button" class="btn btn-sm btn-danger" onclick="handleOpenDeleteConfirmation()">🗑️ Remove
-                from History</button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="clearReusedRecipes()">✕ Clear</button>
-            </div>
-          </div>
-
-          <div id="history-container">
-            <!-- Dynamic history items list is rendered here -->
-          </div>
-        </div>
-      </div>
-
-      <!-- VIEW: PREFERENCES -->
-      <div class="view" id="preferences-view">
-        <div class="panel">
-          <h2 class="panel-title">Dietary & Meal Preferences</h2>
-          <p id="preferences-desc"
-            style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-top: -12px; margin-bottom: 20px;">
-            Set your household defaults, dietary restrictions, preferred cuisines, diner count, and meal schedule. These
-            preferences automatically guide every generated meal plan.
-          </p>
-
-          <div class="form-group">
-            <label for="pref-allergies">Allergy & Sensitivity Constraints</label>
-            <div class="input-desc">Specify any ingredients to strictly avoid due to allergies or sensitivities.</div>
-            <textarea id="pref-allergies" placeholder="e.g., No eggs..."></textarea>
-          </div>
-
-          <div class="form-group">
-            <label for="pref-dietary-preferences">Dietary & Cuisine Preferences</label>
-            <div class="input-desc">Specify general dietary choices, preferred cuisines (e.g., Italian, Mexican,
-              Mediterranean, Asian-inspired), dietary styles, or specific dislikes.</div>
-            <textarea id="pref-dietary-preferences"
-              placeholder="e.g., Prefer Mediterranean, Mexican, and Italian cuisines. High protein, lean meats, plenty of vegetables..."></textarea>
-          </div>
-
-          <!-- Diner Count, daily prep time, and grocery time row -->
-          <div
-            style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px; margin-top: 12px;">
-            <div class="form-group">
-              <label for="pref-diners">Number of Diners (Quantity)</label>
-              <div class="input-desc">Number of expected diners for scaling ingredients.</div>
-              <input type="number" id="pref-diners" min="1" max="100" value="4" style="width: 100px;">
-            </div>
-
-            <div class="form-group">
-              <label for="pref-meal-time">Default Daily Prep Time</label>
-              <div class="input-desc">Specify default time for meal calendar events (AM/PM).</div>
-              <input type="text" id="pref-meal-time" placeholder="e.g., 5:30pm" value="5:30pm" style="width: 160px;">
-            </div>
-
-            <div class="form-group">
-              <label for="pref-grocery-time">Default Grocery Time</label>
-              <div class="input-desc">Specify default time for grocery calendar event (AM/PM).</div>
-              <input type="text" id="pref-grocery-time" placeholder="e.g., 10:00am" value="10:00am"
-                style="width: 160px;">
-            </div>
-          </div>
-
-          <div style="margin-top: 24px;">
-            <button class="btn" onclick="handleSavePreferences()">Save Preferences</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- VIEW: SETTINGS -->
-      <div class="view" id="settings-view">
-        <div class="panel">
-          <h2 class="panel-title">Configuration & API Keys</h2>
-
-          <div class="form-group">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
-              <label style="margin-bottom:0;">Gemini API Key</label>
-              <div id="api-badge" class="api-badge missing">• Checking status...</div>
-            </div>
-            <div class="input-desc" id="api-desc">
-              Required to run the Gemini AI recipe generation models. The app includes a shared starter key, or you
-              can
-              supply your own personal key from Google AI Studio for dedicated rate limits.
-            </div>
-            <input type="password" id="api-key-input" placeholder="Paste personal AIzaSy... key to override" autocomplete="off">
-          </div>
-
-          <div style="display: flex; gap: 12px; margin-top: 24px; flex-wrap: wrap;">
-            <button class="btn btn-secondary"
-              onclick="window.open('https://aistudio.google.com/app/apikey', '_blank')">✨ Create API Key</button>
-            <button class="btn" onclick="handleSaveApiKey()">🔑 Save API Key</button>
-            <button class="btn btn-secondary btn-danger" onclick="handleDeleteApiKey()">❌ Clear Personal Key</button>
-          </div>
-
-          <!-- Startup Navigation Preference -->
-          <div class="form-group"
-            style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border-card);">
-            <label class="welcome-skip-label" for="setting-skip-welcome"
-              style="text-transform: none; font-size: 14px; font-weight: 500; cursor: pointer;">
-              <input type="checkbox" id="setting-skip-welcome" class="welcome-skip-checkbox"
-                onchange="handleToggleSkipWelcome(this.checked)">
-              <span>Skip welcome screen on startup (open Planner directly)</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div
-            style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 16px; flex-wrap: wrap; gap: 8px;">
-            <h3 class="panel-title" style="font-size: 16px; margin: 0;">App Deployment & Information</h3>
-            <span id="app-version-badge"
-              style="font-size: 12px; font-weight: 500; color: var(--accent-secondary); background: rgba(212, 163, 115, 0.12); padding: 2px 8px; border-radius: 6px; letter-spacing: 0.3px;">
-              App v{{ app_version }} &bull; Schema v{{ schema_version }}
-            </span>
-          </div>
-
-          <!-- Dual Version Observability Grid -->
-          <div
-            style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 18px;">
-            <!-- Application Runtime Card -->
-            <div
-              style="background: var(--bg-primary); border: 1px solid var(--border-card); border-radius: var(--radius-sm, 8px); padding: 14px 16px;">
-              <div
-                style="font-size: 11px; text-transform: uppercase; font-weight: 600; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px;">
-                Application Version Details
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                <span id="display-app-version" style="font-size: 15px; font-weight: 700; color: var(--text-primary);">
-                  v{{ app_version }}
-                </span>
-                <span
-                  style="font-size: 11px; font-weight: 500; color: var(--accent-primary); background: rgba(86, 101, 85, 0.12); padding: 2px 6px; border-radius: 4px;">
-                  Schema v{{ schema_version }}
-                </span>
-              </div>
-              <div style="font-size: 11px; color: var(--text-secondary); margin-top: 6px;">
-                Current server version running on Google Cloud Run.
+          <div class="panel">
+            <!-- History Sub-Navigation Tabs -->
+            <div class="history-subnav">
+              <div class="history-subnav-tabs">
+                <button type="button" class="history-subtab active" id="subtab-history-recent"
+                  onclick="switchHistoryTab('recent')">
+                  <span>Full History</span>
+                  <span class="subtab-badge" id="badge-recent-count">0</span>
+                </button>
+                <button type="button" class="history-subtab" id="subtab-history-favorites"
+                  onclick="switchHistoryTab('favorites')">
+                  <span>Favorites</span>
+                  <span class="subtab-badge" id="badge-favorites-count">0</span>
+                </button>
               </div>
             </div>
 
-            <!-- User Database File Card -->
-            <div
-              style="background: var(--bg-primary); border: 1px solid var(--border-card); border-radius: var(--radius-sm, 8px); padding: 14px 16px;">
-              <div
-                style="font-size: 11px; text-transform: uppercase; font-weight: 600; letter-spacing: 0.6px; color: var(--text-muted); margin-bottom: 6px;">
-                Connected Database (<span style="color:var(--accent-secondary);">Automated_Meal_Planner_DB.json</span>)
+            <!-- Staged Re-use & Action Banner -->
+            <div id="history-reuse-banner" class="reuse-banner" style="display: none;">
+              <div class="reuse-banner-content">
+                <span id="reuse-banner-text"><strong>0 recipes</strong> selected</span>
               </div>
-              <div style="display: flex; justify-content: space-between; align-items: baseline;">
-                <span id="display-db-app-version"
-                  style="font-size: 15px; font-weight: 700; color: var(--text-primary);">
-                  {{ 'Checking...' if (authenticated and user) else 'Default Template' }}
-                </span>
-                <span id="display-db-schema-badge"
-                  style="font-size: 11px; font-weight: 500; color: var(--accent-secondary); background: rgba(170, 119, 85, 0.12); padding: 2px 6px; border-radius: 4px;">
-                  Schema v{{ schema_version }}
-                </span>
-              </div>
-              <div id="display-db-status" style="font-size: 11px; color: var(--text-secondary); margin-top: 6px;">
-                {{ 'Connecting to Google Drive...' if (authenticated and user) else 'Sign in with Google to connect
-                personal Drive database.' }}
+              <div class="reuse-banner-actions">
+                <button type="button" class="btn btn-sm" onclick="switchView('planner')">Open in Planner</button>
+                <button type="button" class="btn btn-sm btn-danger" onclick="handleOpenDeleteConfirmation()">Remove from History</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="clearReusedRecipes()">Clear</button>
               </div>
             </div>
-          </div>
 
-          <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 12px;">
-            This system runs entirely serverless within your Google Account.
-            All recipe details and meal history are saved securely in your Google Drive inside the file
-            <strong style="color:var(--accent-secondary);">Automated_Meal_Planner_DB.json</strong>.
-          </p>
-          <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6;">
-            Upon meal plan approval, the assistant will automatically generate:
-          </p>
-          <ul
-            style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-left: 20px; margin-top: 6px;">
-            <li>Prep & cook events scheduled on your default Google Calendar with complete recipe details, scaled
-              ingredients, and cooking instructions in the event description.</li>
-            <li>A dedicated <strong>🛒 Groceries</strong> checklist event on your Google Calendar containing your
-              complete grocery list organized by store section.</li>
-          </ul>
-          <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 12px;">
-            Individual Google Docs can also be created on-demand anytime from the <strong>History & Favorites</strong>
-            tab.
-          </p>
-        </div>
-
-        <div class="panel">
-          <h3 class="panel-title" style="font-size: 16px; margin-bottom: 12px;">Data Privacy & How Your Information
-            Is Handled</h3>
-          <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 12px;">
-            We respect your privacy and designed this application to keep your personal data strictly under your
-            control:
-          </p>
-          <ul
-            style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-left: 20px; margin-top: 6px; display: flex; flex-direction: column; gap: 8px;">
-            <li><strong>Local Storage in Your Google Drive:</strong> All your personal data—including dietary
-              preferences, allergies, custom recipes, meal history, and approved meal plans—is stored exclusively in
-              your private Google Drive in the <strong
-                style="color:var(--accent-secondary);">Automated_Meal_Planner_DB.json</strong> file. No external
-              database or unauthorized party can access your information.</li>
-            <li><strong>AI Generation & Processing:</strong> When generating meal plans or recipes, only the necessary
-              planning criteria (allergy constraints, dietary & cuisine preferences, diner count, per-plan notes, and
-              requested meal count) are sent securely to Google's Gemini API
-              (<code>generativelanguage.googleapis.com</code>).
-              No identity credentials, emails, or unrelated files are transmitted.</li>
-            <li><strong>Starter vs. Personal API Key:</strong> The default starter key runs on Google AI Studio's free
-              tier. If you provide your own personal Gemini API key, all AI requests are processed directly against
-              your
-              personal Google AI Studio account with your dedicated quota and privacy terms.</li>
-            <li><strong>No Third-Party Tracking:</strong> This application contains zero third-party advertising
-              scripts, tracking pixels, or marketing analytics.</li>
-          </ul>
-          <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-top: 14px;">
-            For more details on how your data is handled, please review our <a
-              href="https://www.milehighdataviz.com/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy
-              Policy</a>.
-          </p>
-        </div>
-
-        <div class="panel">
-          <h3 class="panel-title" style="font-size: 16px; margin-bottom: 12px;">App Development and Feedback</h3>
-          <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 12px;">
-            The Meal Planning Assistant was developed by Phil at
-            <a href="https://milehighdataviz.com" target="_blank">Mile High Data Viz</a>.<br>
-            For questions or feedback, contact Phil at <a
-              href="mailto:phil@milehighdataviz.com?subject=Meal%20Planning%20Assistant%20Feedback">phil@milehighdataviz.com</a>.
-          </p>
-          <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 12px;">For feedback
-            on this application, you may complete a quick survey <a href="https://forms.gle/WGb3L25Unp8pWSRk6"
-              target="_blank">here</a>. </p>
-        </div>
-      </div>
-
-    </main>
-
-    <!-- STICKY BOTTOM NAVIGATION (MOBILE) -->
-    {% if authenticated and user %}
-    <nav class="bottom-nav" id="bottom-nav" aria-label="Mobile Navigation">
-      <button class="nav-tab" data-view="planner">
-        <span class="nav-tab-icon">🗓️</span>
-        <span class="nav-tab-label">Planner</span>
-      </button>
-      <button class="nav-tab" data-view="history">
-        <span class="nav-tab-icon">📜</span>
-        <span class="nav-tab-label">History</span>
-      </button>
-      <button class="nav-tab" data-view="preferences">
-        <span class="nav-tab-icon">❤️</span>
-        <span class="nav-tab-label">Preferences</span>
-      </button>
-      <button class="nav-tab" data-view="settings">
-        <span class="nav-tab-icon">⚙️</span>
-        <span class="nav-tab-label">Settings</span>
-      </button>
-    </nav>
-    {% endif %}
-
-    <!-- MODAL: CONFIRM RECIPE DELETION -->
-    <div class="modal-overlay" id="modal-confirm-delete" style="display: none;" role="dialog" aria-modal="true"
-      aria-labelledby="delete-modal-title">
-      <div class="modal-card">
-        <div class="modal-header">
-          <div class="modal-title-row">
-            <span class="modal-icon">🗑️</span>
-            <h3 class="modal-title" id="delete-modal-title">Remove Recipes from History?</h3>
-          </div>
-          <button type="button" class="modal-close" onclick="closeDeleteConfirmationModal()"
-            aria-label="Close dialog">✕</button>
-        </div>
-        <div class="modal-body">
-          <p id="delete-modal-lead" style="margin-bottom: 12px; font-size: 14px; line-height: 1.5;">
-            You are about to permanently remove the following recipe(s) from your History:
-          </p>
-          <ul id="delete-modal-list" class="modal-recipe-list">
-            <!-- Selected recipe titles dynamically rendered here -->
-          </ul>
-          <div class="modal-warning-box">
-            <span style="font-size: 18px;">⚠️</span>
-            <div style="font-size: 13px; line-height: 1.4; color: var(--text-secondary);">
-              This will remove them from your Recipe Library and send any generated Google Docs for these recipes to
-              your Google Drive Trash.
+            <div id="history-container">
+              <!-- Dynamic history items list is rendered here -->
             </div>
           </div>
         </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-secondary" onclick="closeDeleteConfirmationModal()">Cancel</button>
-          <button type="button" class="btn btn-danger" id="btn-confirm-delete" onclick="handleConfirmDeleteRecipes()">
-            <span>🗑️ Permanently Delete</span>
-          </button>
-        </div>
-      </div>
-    </div>
 
-    <!-- MODAL: IMPORT RECIPE VIA GEMINI AI -->
-    <div class="modal-overlay" id="modal-import-recipe" style="display: none;" role="dialog" aria-modal="true"
-      aria-labelledby="import-modal-title">
-      <div class="modal-card modal-card-large">
-        <div class="modal-header">
-          <div class="modal-title-row">
-            <span class="modal-icon">📥</span>
+        <!-- VIEW: PREFERENCES -->
+        <div class="view" id="preferences-view">
+          <div class="mhdv-page-header">
             <div>
-              <h3 class="modal-title" id="import-modal-title">Import Recipe</h3>
-              <div class="modal-subtitle" id="import-modal-subtitle">
-                Paste any recipe, cookbook notes, or web excerpt. Gemini AI will structure and save it to your history.
+              <h1 class="mhdv-page-title">Dietary &amp; Meal Preferences</h1>
+              <p id="preferences-desc" class="mhdv-page-subtitle">
+                Configure allergies, dietary goals, household diner count, and default calendar times for every generated plan.
+              </p>
+            </div>
+            <div class="mhdv-page-actions">
+              <button type="button" class="btn" onclick="handleSavePreferences()">Save Preferences</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="form-group">
+              <label for="pref-allergies">Allergy &amp; Sensitivity Constraints</label>
+              <div class="input-desc">Ingredients to strictly avoid due to allergies or sensitivities (zero tolerance).</div>
+              <textarea id="pref-allergies" placeholder="e.g., No peanuts, tree nuts, or shellfish..."></textarea>
+            </div>
+
+            <div class="form-group">
+              <label for="pref-dietary-preferences">Dietary &amp; Cuisine Preferences</label>
+              <div class="input-desc">General dietary styles, favorite cuisines (Italian, Mexican, Mediterranean, Asian), or dislikes.</div>
+              <textarea id="pref-dietary-preferences"
+                placeholder="e.g., Prefer Mediterranean, Mexican, and Italian cuisines. High protein, lean meats, plenty of vegetables..."></textarea>
+            </div>
+
+            <div class="mhdv-form-grid-3">
+              <div class="form-group">
+                <label for="pref-diners">Number of Diners</label>
+                <div class="input-desc">Scales recipe ingredient quantities.</div>
+                <input type="number" id="pref-diners" min="1" max="100" value="4" style="max-width: 120px;">
+              </div>
+
+              <div class="form-group">
+                <label for="pref-meal-time">Default Dinner Time</label>
+                <div class="input-desc">Google Calendar dinner event start time.</div>
+                <input type="text" id="pref-meal-time" placeholder="e.g., 5:30pm" value="5:30pm" style="max-width: 180px;">
+              </div>
+
+              <div class="form-group">
+                <label for="pref-grocery-time">Default Grocery Time</label>
+                <div class="input-desc">Google Calendar grocery checklist start time.</div>
+                <input type="text" id="pref-grocery-time" placeholder="e.g., 10:00am" value="10:00am" style="max-width: 180px;">
               </div>
             </div>
-          </div>
-          <button type="button" class="modal-close" onclick="closeImportRecipeModal()"
-            aria-label="Close modal">✕</button>
-        </div>
 
-        <!-- PHASE 1: INPUT VIEW -->
-        <div class="modal-body" id="import-step-input">
-          <div class="form-group" style="margin-bottom: 16px;">
-            <label for="import-recipe-title">Recipe Title <span
-                style="font-weight: normal; color: var(--text-muted);">(Optional override)</span></label>
-            <input type="text" id="import-recipe-title"
-              placeholder="e.g., Mom's Lasagna (or leave blank to let AI deduce)">
-          </div>
-
-          <div class="form-group" style="margin-bottom: 16px;">
-            <label for="import-recipe-text">Recipe Text or Notes <span
-                style="color: var(--accent-gold);">*</span></label>
-            <div class="input-desc" style="margin-bottom: 6px;">Paste ingredients, instructions, cooking times, or blog
-              content.</div>
-            <textarea id="import-recipe-text" rows="8" style="min-height: 160px; font-family: inherit; font-size: 13px;"
-              placeholder="e.g.
-Ingredients:
-- 1 lb ground beef
-- 1 box lasagna noodles
-- 2 cups shredded mozzarella...
-
-Instructions:
-1. Brown the beef in a skillet..."></textarea>
-          </div>
-
-          <div class="form-group" style="margin-bottom: 4px;">
-            <label class="checkbox-label" for="import-recipe-favorite"
-              style="display: flex; align-items: center; gap: 8px; cursor: pointer; text-transform: none; font-size: 14px; font-weight: 500;">
-              <input type="checkbox" id="import-recipe-favorite" style="width: auto; cursor: pointer;">
-              <span>⭐ Mark as Family Favorite immediately</span>
-            </label>
-          </div>
-        </div>
-
-        <!-- PHASE 2: PREVIEW VIEW -->
-        <div class="modal-body" id="import-step-preview" style="display: none;">
-          <div class="import-preview-badge">✨ Gemini AI Structured Preview</div>
-
-          <div class="form-group" style="margin-bottom: 14px;">
-            <label for="preview-recipe-name">Dish Name</label>
-            <input type="text" id="preview-recipe-name" style="font-weight: 600;">
-          </div>
-
-          <div class="form-group" style="margin-bottom: 14px;">
-            <label for="preview-recipe-desc">Description</label>
-            <input type="text" id="preview-recipe-desc">
-          </div>
-
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
-            <div class="form-group" style="margin-bottom: 0;">
-              <label for="preview-recipe-preptime">Prep Time</label>
-              <input type="text" id="preview-recipe-preptime" placeholder="15 mins">
+            <div style="margin-top: 20px;">
+              <button type="button" class="btn" onclick="handleSavePreferences()">Save Preferences</button>
             </div>
-            <div class="form-group" style="margin-bottom: 0;">
-              <label for="preview-recipe-cooktime">Cook Time</label>
-              <input type="text" id="preview-recipe-cooktime" placeholder="25 mins">
+          </div>
+        </div>
+
+        <!-- VIEW: UNIFIED PROFILE & SETTINGS (Strict A -> B -> C -> D Order) -->
+        <div class="view" id="profile-view">
+          <div class="mhdv-page-header">
+            <div>
+              <h1 class="mhdv-page-title">Profile &amp; Settings</h1>
+              <p class="mhdv-page-subtitle">Manage your personal details, AI provider keys, connected Google services, and account data.</p>
             </div>
           </div>
 
-          <div class="preview-section" style="margin-bottom: 14px;">
-            <div class="preview-section-title">Ingredients (<span id="preview-ingredient-count">0</span>)</div>
-            <div id="preview-ingredients-list" class="preview-items-box">
-              <!-- Dynamically populated -->
+          <!-- SECTION A: PERSONAL PROFILE -->
+          <section class="panel mhdv-profile-section" id="profile-personal-section">
+            <div class="mhdv-section-header">
+              <h2 class="panel-title">Personal Profile</h2>
+              <p class="mhdv-section-desc">Your display name and startup behavior across Mile High Data Viz Meal Planner.</p>
             </div>
-          </div>
 
-          <div class="preview-section" style="margin-bottom: 4px;">
-            <div class="preview-section-title">Cooking Instructions (<span id="preview-step-count">0</span>)</div>
-            <ol id="preview-instructions-list" class="preview-steps-list">
-              <!-- Dynamically populated -->
-            </ol>
-          </div>
+            <div class="mhdv-profile-identity">
+              {% if authenticated and user and user.picture %}
+              <img src="{{ user.picture }}" alt="{{ user.name }}" class="mhdv-profile-avatar">
+              {% else %}
+              <span class="mhdv-profile-avatar mhdv-profile-avatar-initials">{{ ((user.name or user.email or 'U')[0]|upper) if user else 'U' }}</span>
+              {% endif %}
+              <div class="mhdv-profile-fields">
+                <div class="mhdv-form-grid-2">
+                  <div class="form-group">
+                    <label for="profile-display-name">Display Name</label>
+                    <input type="text" id="profile-display-name" maxlength="120" value="{{ user.name if user else '' }}" placeholder="Your name">
+                  </div>
+                  <div class="form-group">
+                    <label for="profile-email">Google Account Email</label>
+                    <input type="email" id="profile-email" value="{{ user.email if user else '' }}" readonly disabled>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mhdv-profile-toggle-row">
+              <label class="welcome-skip-label" for="setting-skip-welcome">
+                <input type="checkbox" id="setting-skip-welcome" class="welcome-skip-checkbox"
+                  onchange="handleToggleSkipWelcome(this.checked)">
+                <span>Skip home screen on startup (open Planner directly)</span>
+              </label>
+            </div>
+
+            <div class="mhdv-section-actions">
+              <button type="button" class="btn" id="btn-save-profile" onclick="handleSaveProfile()">Save Changes</button>
+            </div>
+          </section>
+
+          <!-- SECTION B: AI PROVIDER & API KEYS (Multi-Provider BYOK) -->
+          <section class="panel mhdv-profile-section" id="ai-settings">
+            <div class="mhdv-section-header mhdv-section-header-row">
+              <div>
+                <h2 class="panel-title">AI Provider &amp; API Keys</h2>
+                <p class="mhdv-section-desc">Bring Your Own Key (BYOK) from Google Gemini, OpenAI, or Anthropic—or use the built-in starter key.</p>
+              </div>
+              <div id="api-badge" class="api-badge shared">&bull; Checking status...</div>
+            </div>
+
+            <div class="form-group">
+              <label>AI Provider</label>
+              <div class="mhdv-segmented" id="ai-provider-selector" role="radiogroup" aria-label="AI Provider">
+                <button type="button" class="mhdv-seg-btn active" data-provider="gemini" onclick="selectAiProvider('gemini')">Google Gemini</button>
+                <button type="button" class="mhdv-seg-btn" data-provider="openai" onclick="selectAiProvider('openai')">OpenAI</button>
+                <button type="button" class="mhdv-seg-btn" data-provider="anthropic" onclick="selectAiProvider('anthropic')">Anthropic</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>Model Tier</label>
+              <div class="mhdv-segmented mhdv-segmented-2" id="ai-tier-selector" role="radiogroup" aria-label="Model Tier">
+                <button type="button" class="mhdv-seg-btn active" data-tier="fast" onclick="selectAiModelTier('fast')">Fast / Economical</button>
+                <button type="button" class="mhdv-seg-btn" data-tier="quality" onclick="selectAiModelTier('quality')">High Quality</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <div class="mhdv-label-row">
+                <label for="api-key-input" style="margin-bottom: 0;">API Key</label>
+                <a id="profile-get-key-link" href="https://aistudio.google.com/app/api-keys" target="_blank" rel="noopener noreferrer" class="mhdv-ext-link">
+                  Get a Google Gemini API key &rarr;
+                </a>
+              </div>
+              <div class="input-desc" id="api-desc">
+                Your key is encrypted server-side with AES-256-GCM and never returned to the browser.
+              </div>
+              <input type="password" id="api-key-input" class="mhdv-mono-input" placeholder="Paste your API key..." autocomplete="off">
+              <div id="ai-test-result" class="mhdv-inline-status" style="display: none;"></div>
+            </div>
+
+            <div class="mhdv-section-actions">
+              <button type="button" class="btn" id="btn-save-ai-key" onclick="handleSaveApiKey()">Save Key</button>
+              <button type="button" class="btn btn-secondary" id="btn-test-ai-key" onclick="handleTestApiKey()">Test Key</button>
+              <button type="button" class="btn btn-danger-outline" id="btn-remove-ai-key" onclick="handleDeleteApiKey()">Remove Key</button>
+            </div>
+          </section>
+
+          <!-- SECTION C: CONNECTED INTEGRATIONS & APP INFO -->
+          <section class="panel mhdv-profile-section" id="profile-integrations-section">
+            <div class="mhdv-section-header mhdv-section-header-row">
+              <div>
+                <h2 class="panel-title">Connected Integrations &amp; App Info</h2>
+                <p class="mhdv-section-desc">Google Drive recipe storage, Calendar scheduling, and deployment diagnostics.</p>
+              </div>
+              <span id="app-version-badge" class="mhdv-version-pill">
+                App v{{ app_version }} &bull; Schema v{{ schema_version }}
+              </span>
+            </div>
+
+            <div class="mhdv-info-grid">
+              <div class="mhdv-info-card">
+                <div class="mhdv-info-card-label">Application Runtime</div>
+                <div class="mhdv-info-card-row">
+                  <span id="display-app-version" class="mhdv-info-card-value">v{{ app_version }}</span>
+                  <span class="mhdv-mini-badge">Schema v{{ schema_version }}</span>
+                </div>
+                <div class="mhdv-info-card-sub">Running on Google Cloud Run (<code>{{ app_env }}</code>).</div>
+              </div>
+
+              <div class="mhdv-info-card">
+                <div class="mhdv-info-card-label">Google Drive Database</div>
+                <div class="mhdv-info-card-row">
+                  <span id="display-db-app-version" class="mhdv-info-card-value">{{ 'Checking...' if (authenticated and user) else 'Default Template' }}</span>
+                  <span id="display-db-schema-badge" class="mhdv-mini-badge">Schema v{{ schema_version }}</span>
+                </div>
+                <div id="display-db-status" class="mhdv-info-card-sub">
+                  {{ 'Connecting to Automated_Meal_Planner_DB.json...' if (authenticated and user) else 'Sign in with Google to connect personal Drive database.' }}
+                </div>
+              </div>
+            </div>
+
+            <div class="mhdv-integration-notes">
+              <p><strong>Privacy &amp; Data Handling:</strong> Recipes, preferences, and meal history are stored in your private Google Drive (<code>Automated_Meal_Planner_DB.json</code>), while profile metadata and AES-256-GCM encrypted AI keys are stored under your isolated user record. Only culinary planning criteria are sent to your selected AI provider.</p>
+              <p>Questions or feedback? Contact Phil at <a href="mailto:phil@milehighdataviz.com?subject=Meal%20Planning%20Assistant%20Feedback">phil@milehighdataviz.com</a> or share feedback via our <a href="https://forms.gle/WGb3L25Unp8pWSRk6" target="_blank" rel="noopener noreferrer">quick survey</a>.</p>
+            </div>
+          </section>
+
+          <!-- SECTION D: DATA PORTABILITY & DANGER ZONE -->
+          <section class="panel mhdv-profile-section" id="profile-portability-section">
+            <div class="mhdv-section-header">
+              <h2 class="panel-title">Data Portability</h2>
+              <p class="mhdv-section-desc">Download a complete, human-readable JSON archive of your profile, preferences, active plan, recipes, and ratings (API keys are excluded).</p>
+            </div>
+            <div class="mhdv-section-actions">
+              <button type="button" class="btn btn-secondary" id="btn-export-data" onclick="handleExportAccountData()">Export My Data (JSON)</button>
+            </div>
+          </section>
+
+          <section class="panel mhdv-danger-zone" id="profile-danger-zone">
+            <div class="mhdv-section-header">
+              <h2 class="panel-title mhdv-danger-title">Danger Zone — Delete My Account</h2>
+              <p class="mhdv-section-desc">
+                Permanently deletes your Meal Planner profile, encrypted AI key, and moves <code>Automated_Meal_Planner_DB.json</code> in your Google Drive to Trash. This action cannot be undone.
+              </p>
+            </div>
+
+            <div class="form-group">
+              <label class="welcome-skip-label" for="delete-account-drive-docs">
+                <input type="checkbox" id="delete-account-drive-docs" class="welcome-skip-checkbox">
+                <span>Also move generated recipe Google Docs in Google Drive to Trash</span>
+              </label>
+            </div>
+
+            <div class="form-group" style="max-width: 360px;">
+              <label for="delete-account-confirm">Type <code>DELETE</code> to confirm</label>
+              <input type="text" id="delete-account-confirm" class="mhdv-mono-input" placeholder="DELETE" autocomplete="off" oninput="handleDeleteConfirmInput()">
+            </div>
+
+            <div class="mhdv-section-actions">
+              <button type="button" class="btn btn-danger" id="btn-delete-account" disabled onclick="handleDeleteAccount()">
+                Permanently Delete My Account
+              </button>
+            </div>
+          </section>
         </div>
 
-        <!-- MODAL FOOTER -->
-        <div class="modal-footer" id="import-footer-input">
-          <button type="button" class="btn btn-secondary" onclick="closeImportRecipeModal()">Cancel</button>
-          <button type="button" class="btn" id="btn-interpret-recipe" onclick="handleInterpretRecipe()">
-            <span>✨ Interpret with AI</span>
-          </button>
-        </div>
+      </main>
 
-        <div class="modal-footer" id="import-footer-preview" style="display: none;">
-          <button type="button" class="btn btn-secondary" onclick="handleBackToImportInput()">← Back to Edit</button>
-          <button type="button" class="btn btn-gold" id="btn-save-imported" onclick="handleSaveImportedRecipe()">
-            <span>✓ Confirm & Save to History</span>
-          </button>
+      <!-- PERSISTENT STANDARD MHDV FOOTER -->
+      <footer class="mhdv-footer">
+        <div class="mhdv-footer-left">
+          <a href="https://www.milehighdataviz.com" target="_blank" rel="noopener noreferrer">Meal Planner &middot; Mile High Data Viz</a>
+        </div>
+        <div class="mhdv-footer-right">
+          <a href="{{ privacy_policy_url }}" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+          <span class="mhdv-footer-sep">&middot;</span>
+          <a href="{{ terms_url }}" target="_blank" rel="noopener noreferrer">Terms of Service</a>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- MODAL: CONFIRM RECIPE DELETION -->
+  <div class="modal-overlay" id="modal-confirm-delete" style="display: none;" role="dialog" aria-modal="true"
+    aria-labelledby="delete-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <h3 class="modal-title" id="delete-modal-title">Remove Recipes from History?</h3>
+        </div>
+        <button type="button" class="modal-close" onclick="closeDeleteConfirmationModal()" aria-label="Close dialog">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="delete-modal-lead" style="margin-bottom: 12px; font-size: 14px; line-height: 1.5;">
+          You are about to permanently remove the following recipe(s) from your History:
+        </p>
+        <ul id="delete-modal-list" class="modal-recipe-list"></ul>
+        <div class="modal-warning-box">
+          <div style="font-size: 13px; line-height: 1.45; color: var(--mhdv-text-secondary);">
+            This will remove them from your Recipe Library and move any generated Google Docs for these recipes to your Google Drive Trash.
+          </div>
         </div>
       </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeDeleteConfirmationModal()">Cancel</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-delete" onclick="handleConfirmDeleteRecipes()">
+          <span>Permanently Delete</span>
+        </button>
+      </div>
     </div>
+  </div>
 
-    <!-- TOAST NOTIFICATION -->
-    <div class="toast" id="toast">
-      <span></span>
+  <!-- MODAL: IMPORT RECIPE VIA AI -->
+  <div class="modal-overlay" id="modal-import-recipe" style="display: none;" role="dialog" aria-modal="true"
+    aria-labelledby="import-modal-title">
+    <div class="modal-card modal-card-large">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <div>
+            <h3 class="modal-title" id="import-modal-title">Import Recipe</h3>
+            <div class="modal-subtitle" id="import-modal-subtitle">
+              Paste any recipe, cookbook notes, or web excerpt. AI will structure and save it to your library.
+            </div>
+          </div>
+        </div>
+        <button type="button" class="modal-close" onclick="closeImportRecipeModal()" aria-label="Close modal">&times;</button>
+      </div>
+
+      <!-- PHASE 1: INPUT VIEW -->
+      <div class="modal-body" id="import-step-input">
+        <div class="form-group" style="margin-bottom: 16px;">
+          <label for="import-recipe-title">Recipe Title <span style="font-weight: 400; color: var(--mhdv-text-muted);">(Optional override)</span></label>
+          <input type="text" id="import-recipe-title" placeholder="e.g., Mom's Lasagna (or leave blank to let AI deduce)">
+        </div>
+
+        <div class="form-group" style="margin-bottom: 16px;">
+          <label for="import-recipe-text">Recipe Text or Notes <span style="color: var(--mhdv-danger);">*</span></label>
+          <div class="input-desc" style="margin-bottom: 6px;">Paste ingredients, instructions, cooking times, or web content.</div>
+          <textarea id="import-recipe-text" rows="8" style="min-height: 160px;"
+            placeholder="e.g.&#10;Ingredients:&#10;- 1 lb ground beef&#10;- 1 box lasagna noodles&#10;&#10;Instructions:&#10;1. Brown the beef in a skillet..."></textarea>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 4px;">
+          <label class="welcome-skip-label" for="import-recipe-favorite">
+            <input type="checkbox" id="import-recipe-favorite" class="welcome-skip-checkbox">
+            <span>Mark as Family Favorite immediately</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- PHASE 2: PREVIEW VIEW -->
+      <div class="modal-body" id="import-step-preview" style="display: none;">
+        <div class="import-preview-badge">AI Structured Preview</div>
+
+        <div class="form-group" style="margin-bottom: 14px;">
+          <label for="preview-recipe-name">Dish Name</label>
+          <input type="text" id="preview-recipe-name" style="font-weight: 600;">
+        </div>
+
+        <div class="form-group" style="margin-bottom: 14px;">
+          <label for="preview-recipe-desc">Description</label>
+          <input type="text" id="preview-recipe-desc">
+        </div>
+
+        <div class="mhdv-form-grid-2" style="margin-bottom: 14px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="preview-recipe-preptime">Prep Time</label>
+            <input type="text" id="preview-recipe-preptime" placeholder="15 mins">
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label for="preview-recipe-cooktime">Cook Time</label>
+            <input type="text" id="preview-recipe-cooktime" placeholder="25 mins">
+          </div>
+        </div>
+
+        <div class="preview-section" style="margin-bottom: 14px;">
+          <div class="preview-section-title">Ingredients (<span id="preview-ingredient-count">0</span>)</div>
+          <div id="preview-ingredients-list" class="preview-items-box"></div>
+        </div>
+
+        <div class="preview-section" style="margin-bottom: 4px;">
+          <div class="preview-section-title">Cooking Instructions (<span id="preview-step-count">0</span>)</div>
+          <ol id="preview-instructions-list" class="preview-steps-list"></ol>
+        </div>
+      </div>
+
+      <!-- MODAL FOOTER -->
+      <div class="modal-footer" id="import-footer-input">
+        <button type="button" class="btn btn-secondary" onclick="closeImportRecipeModal()">Cancel</button>
+        <button type="button" class="btn" id="btn-interpret-recipe" onclick="handleInterpretRecipe()">
+          <span>Interpret with AI</span>
+        </button>
+      </div>
+
+      <div class="modal-footer" id="import-footer-preview" style="display: none;">
+        <button type="button" class="btn btn-secondary" onclick="handleBackToImportInput()">&larr; Back to Edit</button>
+        <button type="button" class="btn" id="btn-save-imported" onclick="handleSaveImportedRecipe()">
+          <span>Confirm &amp; Save to History</span>
+        </button>
+      </div>
     </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div class="toast" id="toast" role="status" aria-live="polite">
+    <span></span>
   </div>
 
   <script>
@@ -758,9 +835,13 @@ Instructions:
       devMockAuthEnabled: {{ 'true' if dev_mock_auth_enabled else 'false' }}
     };
   </script>
-  <!-- Include Client-Side JS -->
+  <!-- Client-Side JS -->
   <script src="{{ url_for('static', filename='js/api_client.js') }}"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  {% if app_env in ('local', 'dev') %}
+  <!-- Dev/Local-Only Color Palette Inspector (Strictly excluded in production) -->
+  <script src="{{ url_for('static', filename='js/palette_inspector.js') }}"></script>
+  {% endif %}
 </body>
 
 </html>

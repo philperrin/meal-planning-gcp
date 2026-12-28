@@ -7,29 +7,31 @@ from unittest.mock import patch
 from config import Config
 
 def test_index_route_unauthenticated(client):
-    """When logged out, navigation tabs (Planner, History, Preferences, Settings) and Generate Meal Plans card must not appear."""
+    """When logged out, authenticated sidebar tabs (History, Preferences, Profile) and Welcome step cards must not appear."""
     response = client.get("/")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert "Meal Planning Assistant" in html
+    assert "Meal Planner" in html
+    assert "mhdv-tokens.css" in html
     assert "styles.css" in html
     assert "api_client.js" in html
     assert "app.js" in html
-    
-    # Navigation tabs should NOT appear in desktop or mobile nav
-    assert 'data-view="planner"' not in html
+
+    # Authenticated-only sidebar tabs should NOT appear when logged out
     assert 'data-view="history"' not in html
     assert 'data-view="preferences"' not in html
-    assert 'data-view="settings"' not in html
+    assert 'data-view="profile"' not in html
+    # Public Guest-accessible views ARE available
+    assert 'data-view="planner"' in html
 
-    # Generate Meal Plans card should NOT appear
+    # Authenticated step cards should NOT appear
     assert "Generate Meal Plans" not in html
 
-    # Unauthenticated info panel elements should be present
-    assert "Google Sign In" in html
+    # Standard MHDV public sign-in card & guest notice should be present
+    assert "Continue with Google" in html
     assert "Send Recipes to Your Calendar" in html
     assert "View Your Recipe History" in html
-    assert "won't save this plan or add" in html
+    assert "won't save plans or add events to your Google Calendar" in html
 
     # Verify version identifiers rendered in index HTML
     assert Config.APP_VERSION in html
@@ -40,15 +42,15 @@ def test_index_route_unauthenticated(client):
 
 
 def test_index_route_authenticated(auth_client):
-    """When logged in, all navigation tabs and welcome step cards must be present."""
+    """When logged in, all sidebar navigation items and welcome step cards must be present."""
     response = auth_client.get("/")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert 'data-view="planner"' in html
     assert 'data-view="history"' in html
     assert 'data-view="preferences"' in html
-    assert 'data-view="settings"' in html
-    assert "Sign Out" in html
+    assert 'data-view="profile"' in html
+    assert "handleSignOut()" in html
     assert "Generate Meal Plans" in html
     assert Config.APP_VERSION in html
 

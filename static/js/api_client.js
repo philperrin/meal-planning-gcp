@@ -1,7 +1,7 @@
 /**
  * REST API Client for the Meal Planning Assistant.
- * Replaces google.script.run with standard fetch() requests to the Flask backend.
- * Provides both modern Promise-based methods and a drop-in google.script.run compatibility shim.
+ * Pure fetch() client covering MHDV standard baseline endpoints
+ * (/api/auth/*, /api/profile*, /api/account/*) and Meal Planning domain endpoints.
  */
 
 const apiClient = {
@@ -11,6 +11,7 @@ const apiClient = {
       headers: {
         "Content-Type": "application/json",
       },
+      credentials: "same-origin",
     };
     if (body !== null && method !== "GET") {
       options.body = JSON.stringify(body);
@@ -29,6 +30,55 @@ const apiClient = {
     }
   },
 
+  // ---- MHDV Standard Auth, Profile, BYOK & Account Endpoints ----
+  getAuthMe() {
+    return this._request("/api/auth/me");
+  },
+
+  logout() {
+    return this._request("/api/auth/logout", "POST", {});
+  },
+
+  devLogin() {
+    return this._request("/api/auth/dev-login", "POST", {});
+  },
+
+  getProfile() {
+    return this._request("/api/profile");
+  },
+
+  updateProfile(displayName) {
+    return this._request("/api/profile", "PATCH", { displayName });
+  },
+
+  saveProfileAiKey(provider, modelTier, apiKey) {
+    return this._request("/api/profile/ai-key", "PUT", {
+      provider,
+      modelTier,
+      apiKey: apiKey || "",
+    });
+  },
+
+  testProfileAiKey(provider, modelTier, apiKey) {
+    return this._request("/api/profile/ai-key/test", "POST", {
+      provider,
+      modelTier,
+      apiKey: apiKey || "",
+    });
+  },
+
+  deleteProfileAiKey() {
+    return this._request("/api/profile/ai-key", "DELETE");
+  },
+
+  deleteAccount(confirmText, deleteDriveDocs = false) {
+    return this._request("/api/account", "DELETE", {
+      confirm: confirmText,
+      deleteDriveDocs: !!deleteDriveDocs,
+    });
+  },
+
+  // ---- Meal Planning Domain Endpoints ----
   loadAppData() {
     return this._request("/api/data");
   },
@@ -41,14 +91,6 @@ const apiClient = {
     return this._request("/api/preferences/skip-welcome", "POST", { skip });
   },
 
-  saveApiKey(apiKey) {
-    return this._request("/api/settings/api-key", "POST", { apiKey });
-  },
-
-  deleteApiKey() {
-    return this._request("/api/settings/api-key", "DELETE");
-  },
-
   generateMealPlanServer(mealCount, planPreferences, reusedRecipeNames, selectedTags, lockedIndices, pantryIngredients) {
     return this._request("/api/meal-plan/generate", "POST", {
       mealCount,
@@ -56,7 +98,7 @@ const apiClient = {
       reusedRecipeNames,
       selectedTags,
       lockedIndices,
-      pantryIngredients
+      pantryIngredients,
     });
   },
 
@@ -66,7 +108,7 @@ const apiClient = {
       existingRecipes,
       planPreferences,
       selectedTags,
-      pantryIngredients
+      pantryIngredients,
     });
   },
 
@@ -90,7 +132,7 @@ const apiClient = {
     return this._request("/api/recipes/favorite", "POST", {
       recipeName,
       isFavorite,
-      recipeObj
+      recipeObj,
     });
   },
 
@@ -112,109 +154,5 @@ const apiClient = {
 
   saveImportedRecipe(recipe, isFavorite) {
     return this._request("/api/recipes/import/save", "POST", { recipe, isFavorite });
-  }
+  },
 };
-
-/**
- * Drop-in google.script.run compatibility shim.
- * Maps legacy .withSuccessHandler().withFailureHandler().functionName(...) to REST endpoints.
- */
-class GasRunShim {
-  constructor() {
-    this._successHandler = () => {};
-    this._failureHandler = (err) => console.error("GAS Shim Error:", err);
-  }
-
-  withSuccessHandler(fn) {
-    this._successHandler = fn;
-    return this;
-  }
-
-  withFailureHandler(fn) {
-    this._failureHandler = fn;
-    return this;
-  }
-
-  _execute(promise) {
-    promise
-      .then(res => this._successHandler(res))
-      .catch(err => this._failureHandler(err));
-  }
-
-  loadAppData() {
-    this._execute(apiClient.loadAppData());
-  }
-
-  savePreferences(prefs) {
-    this._execute(apiClient.savePreferences(prefs));
-  }
-
-  setSkipWelcomePreference(skip) {
-    this._execute(apiClient.setSkipWelcomePreference(skip));
-  }
-
-  saveApiKey(key) {
-    this._execute(apiClient.saveApiKey(key));
-  }
-
-  deleteApiKey() {
-    this._execute(apiClient.deleteApiKey());
-  }
-
-  generateMealPlanServer(mealCount, planPrefs, reusedNames, tags, lockedIndices, pantry) {
-    this._execute(apiClient.generateMealPlanServer(mealCount, planPrefs, reusedNames, tags, lockedIndices, pantry));
-  }
-
-  rerollSingleRecipeServer(targetIndex, existing, planPrefs, tags, pantry) {
-    this._execute(apiClient.rerollSingleRecipeServer(targetIndex, existing, planPrefs, tags, pantry));
-  }
-
-  saveActiveMealPlanServer(recipes) {
-    this._execute(apiClient.saveActiveMealPlanServer(recipes));
-  }
-
-  approveMealPlanServer(approvedMeals) {
-    this._execute(apiClient.approveMealPlanServer(approvedMeals));
-  }
-
-  createRecipeDocServer(recipeName) {
-    this._execute(apiClient.createRecipeDocServer(recipeName));
-  }
-
-  getRecipeHistory() {
-    this._execute(apiClient.getRecipeHistory());
-  }
-
-  toggleFavoriteRecipeServer(name, isFav, obj) {
-    this._execute(apiClient.toggleFavoriteRecipeServer(name, isFav, obj));
-  }
-
-  setRecipeRating(name, rating) {
-    this._execute(apiClient.setRecipeRating(name, rating));
-  }
-
-  syncShoppingChecklistServer(checked, custom) {
-    this._execute(apiClient.syncShoppingChecklistServer(checked, custom));
-  }
-
-  deleteRecipes(recipeNames) {
-    this._execute(apiClient.deleteRecipes(recipeNames));
-  }
-
-  interpretImportedRecipe(title, rawText) {
-    this._execute(apiClient.interpretImportedRecipe(title, rawText));
-  }
-
-  saveImportedRecipe(recipe, isFavorite) {
-    this._execute(apiClient.saveImportedRecipe(recipe, isFavorite));
-  }
-}
-
-// Polyfill window.google.script.run
-window.google = window.google || {};
-window.google.script = window.google.script || {};
-Object.defineProperty(window.google.script, "run", {
-  get() {
-    return new GasRunShim();
-  }
-});
