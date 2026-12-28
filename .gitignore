@@ -3,6 +3,7 @@ node_modules/
 shared/dist/
 server/dist/
 client/dist/
+*.tsbuildinfo
 
 # Python
 __pycache__/
@@ -14,14 +15,14 @@ env/
 venv/
 ENV/
 .venv/
-build/
+/build/
 develop-eggs/
-dist/
+/dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
