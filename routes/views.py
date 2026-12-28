@@ -3,13 +3,14 @@ View routes and OAuth 2.0 endpoint handlers.
 """
 
 import logging
-from flask import Blueprint, render_template, redirect, request, url_for, session, jsonify
+from flask import Blueprint, abort, render_template, redirect, request, url_for, session, jsonify
 
 from core.auth import (
     get_authorization_url,
     exchange_code_for_tokens,
     clear_session_auth,
     is_authenticated,
+    is_dev_mock_auth_enabled,
     get_current_user,
 )
 from config import Config
@@ -17,6 +18,7 @@ from config import Config
 logger = logging.getLogger(__name__)
 
 views_bp = Blueprint("views", __name__)
+
 
 @views_bp.route("/")
 def index():
@@ -27,11 +29,16 @@ def index():
         "index.html",
         authenticated=authenticated,
         user=user,
-        project_id=Config.PROJECT_ID,
+        project_id=Config.GCP_PROJECT_ID,
+        app_env=Config.APP_ENV,
         app_version=Config.APP_VERSION,
         schema_version=Config.SCHEMA_VERSION,
         ga_measurement_id=Config.GA_MEASUREMENT_ID,
+        dev_mock_auth_enabled=is_dev_mock_auth_enabled(),
+        privacy_policy_url=Config.PRIVACY_POLICY_URL,
+        terms_url=Config.TERMS_URL,
     )
+
 
 @views_bp.route("/auth/login")
 def auth_login():
@@ -42,6 +49,7 @@ def auth_login():
         session["code_verifier"] = code_verifier
     session.modified = True
     return redirect(auth_url)
+
 
 @views_bp.route("/auth/callback")
 def auth_callback():
@@ -68,13 +76,15 @@ def auth_callback():
         return redirect(url_for("views.index", logged_in="true"))
     except Exception as e:
         logger.error(f"OAuth token exchange error: {e}", exc_info=True)
-        return redirect(url_for("views.index", error="oauth_failed", details=str(e)))
+        return redirect(url_for("views.index", error="oauth_failed"))
+
 
 @views_bp.route("/auth/logout")
 def auth_logout():
     """Clears user session and logs out."""
     clear_session_auth()
     return redirect(url_for("views.index"))
+
 
 @views_bp.route("/auth/status")
 def auth_status():
@@ -84,8 +94,10 @@ def auth_status():
         "user": get_current_user(),
     })
 
+
 @views_bp.route("/palette-tester")
 def palette_tester():
-    """Serves the static color palette testing and live customization studio."""
+    """Serves the dev-only color palette studio (strictly disabled in production)."""
+    if Config.APP_ENV not in ("local", "dev"):
+        abort(404)
     return render_template("palette_tester.html")
-

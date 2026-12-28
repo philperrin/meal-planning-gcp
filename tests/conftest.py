@@ -2,15 +2,14 @@
 Pytest fixtures and test environment setup.
 """
 
-import os
-import tempfile
 import pytest
-from pathlib import Path
 
 from app import create_app
 from config import Config
-from services.storage_service import LocalStorageProvider
-from core.config_keys import get_default_db
+from core.crypto import encrypt_json
+
+TEST_ENCRYPTION_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 
 @pytest.fixture
 def temp_db_path(tmp_path):
@@ -18,42 +17,54 @@ def temp_db_path(tmp_path):
     db_file = tmp_path / "test_db.json"
     return str(db_file)
 
+
 @pytest.fixture
 def app(temp_db_path, monkeypatch):
     """Configures a Flask test application with an isolated local DB."""
+    monkeypatch.setattr(Config, "APP_ENV", "local")
     monkeypatch.setattr(Config, "STORAGE_MODE", "local")
     monkeypatch.setattr(Config, "LOCAL_DB_PATH", temp_db_path)
     monkeypatch.setattr(Config, "GEMINI_API_KEY", "test-mock-key")
     monkeypatch.setattr(Config, "SECRET_KEY", "test-secret-key")
+    monkeypatch.setattr(Config, "ENCRYPTION_KEY", TEST_ENCRYPTION_KEY_HEX)
+    monkeypatch.setattr(Config, "GOOGLE_CLIENT_ID", "mock-client-id")
+    monkeypatch.setattr(Config, "GOOGLE_CLIENT_SECRET", "mock-client-secret")
+    monkeypatch.setattr(Config, "DEV_MOCK_AUTH", False)
 
     test_app = create_app()
     test_app.config["TESTING"] = True
     return test_app
+
 
 @pytest.fixture
 def client(app):
     """Provides a test client for simulating HTTP requests."""
     return app.test_client()
 
+
 @pytest.fixture
 def auth_client(app):
-    """Provides an authenticated test client with mock session tokens."""
+    """Provides an authenticated test client with AES-256-GCM encrypted session tokens (no client_secret)."""
     c = app.test_client()
-    with c.session_transaction() as sess:
-        sess["google_oauth_token"] = {
+    encrypted_tokens = encrypt_json(
+        {
             "token": "mock-token",
             "refresh_token": "mock-refresh",
             "token_uri": "https://oauth2.googleapis.com/token",
-            "client_id": "mock-client-id",
-            "client_secret": "mock-secret",
             "scopes": ["https://www.googleapis.com/auth/calendar"],
-        }
+        },
+        key_hex=TEST_ENCRYPTION_KEY_HEX,
+    )
+    with c.session_transaction() as sess:
+        sess["google_oauth_token"] = encrypted_tokens
         sess["google_user_profile"] = {
+            "uid": "google-sub-test-123",
             "email": "testuser@gmail.com",
             "name": "Test User",
             "picture": "https://example.com/avatar.jpg"
         }
     return c
+
 
 @pytest.fixture
 def sample_recipes():

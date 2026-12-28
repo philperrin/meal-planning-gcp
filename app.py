@@ -17,6 +17,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
 def create_app() -> Flask:
     """Creates and configures the Flask application."""
     app = Flask(
@@ -28,6 +29,14 @@ def create_app() -> Flask:
     app.config.from_object(Config)
     app.secret_key = Config.SECRET_KEY
 
+    # Enforce transport and cookie security dynamically from APP_ENV
+    is_local = Config.APP_ENV == "local"
+    app.config["SESSION_COOKIE_SECURE"] = not is_local
+    if is_local:
+        os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+    else:
+        os.environ.pop("OAUTHLIB_INSECURE_TRANSPORT", None)
+
     # Register Blueprints
     app.register_blueprint(views_bp)
     app.register_blueprint(api_bp)
@@ -36,8 +45,11 @@ def create_app() -> Flask:
     from werkzeug.middleware.proxy_fix import ProxyFix
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
-    logger.info(f"Initialized Meal Planning Assistant (Project: {Config.PROJECT_ID})")
+    logger.info(
+        f"Initialized Meal Planning Assistant (Project: {Config.GCP_PROJECT_ID}, Env: {Config.APP_ENV})"
+    )
     return app
+
 
 app = create_app()
 

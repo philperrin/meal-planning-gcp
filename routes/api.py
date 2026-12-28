@@ -1,17 +1,31 @@
 """
 REST API Blueprint.
-Maps 1:1 with all Google Apps Script functions from Code.gs.
+Implements MHDV standard baseline endpoints (/api/health, /api/auth/*)
+and Meal Planning domain REST endpoints (/api/*) with strict auth guards.
 """
 
 import copy
 import logging
 from datetime import datetime, timezone
-from typing import Dict, Any, Tuple
-from flask import Blueprint, request, jsonify, session
+from typing import Dict, Any, List, Optional, Tuple
+from flask import Blueprint, abort, redirect, request, jsonify, session, url_for
+from werkzeug.exceptions import HTTPException
 
 from config import Config
-from core.auth import get_user_credentials, require_credentials, is_authenticated
+from core.auth import (
+    SESSION_PERSONAL_KEY,
+    SESSION_PERSONAL_KEY_LAST4,
+    clear_session_auth,
+    get_current_user,
+    get_user_credentials,
+    is_authenticated,
+    is_dev_mock_auth_enabled,
+    login_dev_mock_user,
+    require_auth,
+    require_credentials,
+)
 from core.config_keys import get_default_db
+from core.crypto import CryptoError, decrypt_text, encrypt_text, is_encrypted_token
 from core.exceptions import AppError, GeminiError, GeminiQuotaError, StorageError
 from services.storage_service import get_storage_provider, delete_recipes_from_db
 from services.gemini_service import generate_meal_plan_ai, reroll_single_recipe_ai, interpret_imported_recipe_ai
@@ -24,29 +38,139 @@ logger = logging.getLogger(__name__)
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
 
+
+def _get_session_personal_api_key() -> Tuple[str, Optional[str]]:
+    """Decrypts and returns (personal_key, key_last4) from session if configured."""
+    raw = session.get(SESSION_PERSONAL_KEY)
+    if not raw or not isinstance(raw, str):
+        return "", None
+
+    if is_encrypted_token(raw):
+        try:
+            key = decrypt_text(raw).strip()
+        except CryptoError as exc:
+            logger.warning(f"Failed to decrypt session personal API key; clearing: {exc}")
+            session.pop(SESSION_PERSONAL_KEY, None)
+            session.pop(SESSION_PERSONAL_KEY_LAST4, None)
+            return "", None
+    else:
+        key = raw.strip()
+
+    if not key:
+        return "", None
+
+    last4 = session.get(SESSION_PERSONAL_KEY_LAST4) or (key[-4:] if len(key) >= 4 else key)
+    return key, last4
+
+
 def get_effective_api_key() -> Tuple[str, str]:
     """
-    Resolves the effective Gemini API key using the Hybrid model.
-    Checks session for personal key override first; falls back to Config.GEMINI_API_KEY.
+    Resolves the effective AI API key using the Hybrid model.
+    Checks encrypted session personal key override first; falls back to Config.GEMINI_API_KEY.
     """
-    personal_key = session.get("personal_gemini_api_key", "").strip()
+    personal_key, _ = _get_session_personal_api_key()
     if personal_key:
         return personal_key, "personal"
-    
+
     shared_key = Config.GEMINI_API_KEY.strip()
     if shared_key:
         return shared_key, "shared"
-        
+
     return "", "none"
+
+
+def get_public_ai_config() -> Dict[str, Any]:
+    """Returns canonical MHDV PublicAiConfig (never contains raw or encrypted keys)."""
+    personal_key, key_last4 = _get_session_personal_api_key()
+    return {
+        "provider": "gemini",
+        "modelTier": "fast",
+        "hasCustomApiKey": bool(personal_key),
+        "keyLast4": key_last4 if personal_key else None,
+        "mode": "hybrid_starter",
+        "starterKeyAvailable": bool(Config.GEMINI_API_KEY.strip()),
+    }
+
 
 @api_bp.errorhandler(AppError)
 def handle_app_error(e: AppError):
     return jsonify({"success": False, "error": e.message}), e.status_code
 
+
+@api_bp.errorhandler(HTTPException)
+def handle_http_exception(e: HTTPException):
+    return jsonify({"success": False, "error": e.description}), e.code
+
+
 @api_bp.errorhandler(Exception)
 def handle_general_exception(e: Exception):
-    logger.exception(f"Unhandled error in API route: {e}")
-    return jsonify({"success": False, "error": str(e)}), 500
+    logger.exception("Unhandled error in API route")
+    return jsonify({"success": False, "error": "An unexpected server error occurred."}), 500
+
+
+# ==============================================================================
+# MHDV Standard Operational & Auth Baseline Endpoints
+# ==============================================================================
+
+@api_bp.route("/health", methods=["GET"])
+def health_check():
+    """Unauthenticated Cloud Run health check."""
+    return jsonify({
+        "status": "ok",
+        "appEnv": Config.APP_ENV,
+        "version": Config.APP_VERSION,
+        "schemaVersion": Config.SCHEMA_VERSION,
+    })
+
+
+@api_bp.route("/auth/google", methods=["GET"])
+def auth_google():
+    """Standard MHDV OAuth initiation alias redirecting to /auth/login."""
+    return redirect(url_for("views.auth_login"))
+
+
+@api_bp.route("/auth/me", methods=["GET"])
+def auth_me():
+    """Returns current session state, app environment metadata, user profile, and PublicAiConfig."""
+    authenticated = is_authenticated()
+    user = get_current_user() if authenticated else None
+    return jsonify({
+        "authenticated": authenticated,
+        "appEnv": Config.APP_ENV,
+        "version": Config.APP_VERSION,
+        "schemaVersion": Config.SCHEMA_VERSION,
+        "devMockAuthEnabled": is_dev_mock_auth_enabled(),
+        "user": user,
+        "aiConfig": get_public_ai_config(),
+    })
+
+
+@api_bp.route("/auth/logout", methods=["POST"])
+def api_auth_logout():
+    """Clears the user's session cookie (CSRF-safe POST logout)."""
+    clear_session_auth()
+    return jsonify({"success": True})
+
+
+@api_bp.route("/auth/dev-login", methods=["POST"])
+def api_auth_dev_login():
+    """
+    Local-only mock authentication endpoint.
+    Strictly returns 404 unless DEV_MOCK_AUTH=true AND APP_ENV == 'local'.
+    """
+    if not is_dev_mock_auth_enabled():
+        abort(404)
+    profile = login_dev_mock_user()
+    return jsonify({
+        "success": True,
+        "authenticated": True,
+        "user": profile,
+    })
+
+
+# ==============================================================================
+# Meal Planning Domain Endpoints
+# ==============================================================================
 
 @api_bp.route("/data", methods=["GET"])
 def load_app_data():
@@ -59,12 +183,13 @@ def load_app_data():
     else:
         db = get_default_db()
 
-    api_key, key_type = get_effective_api_key()
-    personal_key = session.get("personal_gemini_api_key", "").strip()
+    _, key_type = get_effective_api_key()
+    public_ai = get_public_ai_config()
 
     return jsonify({
         "success": True,
         "db": db,
+        "appEnv": Config.APP_ENV,
         "appVersion": Config.APP_VERSION,
         "schemaVersion": Config.SCHEMA_VERSION,
         "dbVersionInfo": {
@@ -77,24 +202,27 @@ def load_app_data():
             )
         },
         "hasApiKey": key_type != "none",
+        "aiConfig": public_ai,
         "apiKeyStatus": {
-            "hasPersonalKey": bool(personal_key),
-            "hasSharedKey": bool(Config.GEMINI_API_KEY.strip()),
-            "activeKeyType": key_type
+            "hasPersonalKey": public_ai["hasCustomApiKey"],
+            "hasSharedKey": public_ai["starterKeyAvailable"],
+            "activeKeyType": key_type,
+            "keyLast4": public_ai["keyLast4"],
         },
         "authenticated": authenticated
     })
 
+
 @api_bp.route("/preferences", methods=["POST"])
 def save_preferences():
-    """Saves updated user preferences."""
+    """Saves updated user preferences (authenticated users only)."""
+    creds = require_auth()
     payload = request.get_json() or {}
-    creds = get_user_credentials()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
     pref_data = payload.get("preferences", payload)
-    
+
     db["preferences"] = {
         "allergies": pref_data.get("allergies", ""),
         "dietaryPreferences": pref_data.get("dietaryPreferences", ""),
@@ -109,12 +237,13 @@ def save_preferences():
     storage.save_db(db)
     return jsonify({"success": True, "db": db})
 
+
 @api_bp.route("/preferences/skip-welcome", methods=["POST"])
 def set_skip_welcome():
-    """Quick update for the skip welcome page preference."""
+    """Quick update for the skip welcome page preference (authenticated users only)."""
+    creds = require_auth()
     payload = request.get_json() or {}
     skip = bool(payload.get("skip", False))
-    creds = get_user_credentials()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
@@ -125,44 +254,58 @@ def set_skip_welcome():
     storage.save_db(db)
     return jsonify({"success": True, "skipWelcomePage": skip})
 
+
 @api_bp.route("/settings/api-key", methods=["POST"])
 def save_api_key():
-    """Saves a personal Gemini API key override in the user's session."""
+    """Encrypts and saves a personal Gemini API key override in the user's session (authenticated users only)."""
+    require_auth()
     payload = request.get_json() or {}
-    key = payload.get("apiKey", "").strip()
+    key = str(payload.get("apiKey", "")).strip()
     if not key:
         raise AppError("API key cannot be empty.")
-        
-    session["personal_gemini_api_key"] = key
-    api_key, key_type = get_effective_api_key()
+
+    session[SESSION_PERSONAL_KEY] = encrypt_text(key)
+    session[SESSION_PERSONAL_KEY_LAST4] = key[-4:] if len(key) >= 4 else key
+    session.modified = True
+    public_ai = get_public_ai_config()
 
     return jsonify({
         "success": True,
+        "aiConfig": public_ai,
         "apiKeyStatus": {
             "hasPersonalKey": True,
-            "hasSharedKey": bool(Config.GEMINI_API_KEY.strip()),
-            "activeKeyType": "personal"
+            "hasSharedKey": public_ai["starterKeyAvailable"],
+            "activeKeyType": "personal",
+            "keyLast4": public_ai["keyLast4"],
         }
     })
+
 
 @api_bp.route("/settings/api-key", methods=["DELETE"])
 def delete_api_key():
-    """Clears the personal Gemini API key override from session."""
-    session.pop("personal_gemini_api_key", None)
-    api_key, key_type = get_effective_api_key()
+    """Clears the personal Gemini API key override from session (authenticated users only)."""
+    require_auth()
+    session.pop(SESSION_PERSONAL_KEY, None)
+    session.pop(SESSION_PERSONAL_KEY_LAST4, None)
+    session.modified = True
+    _, key_type = get_effective_api_key()
+    public_ai = get_public_ai_config()
 
     return jsonify({
         "success": True,
+        "aiConfig": public_ai,
         "apiKeyStatus": {
             "hasPersonalKey": False,
-            "hasSharedKey": bool(Config.GEMINI_API_KEY.strip()),
-            "activeKeyType": key_type
+            "hasSharedKey": public_ai["starterKeyAvailable"],
+            "activeKeyType": key_type,
+            "keyLast4": None,
         }
     })
 
+
 @api_bp.route("/meal-plan/generate", methods=["POST"])
 def generate_meal_plan():
-    """Generates dinner meal plan incorporating locked dishes, reused favorites, and Gemini AI."""
+    """Generates dinner meal plan incorporating locked dishes, reused favorites, and AI (supports ephemeral Guest Mode)."""
     payload = request.get_json() or {}
     meal_count = int(payload.get("mealCount", 4))
     plan_preferences = str(payload.get("planPreferences", "")).strip()
@@ -284,9 +427,10 @@ def generate_meal_plan():
 
     return jsonify({"success": True, "db": db})
 
+
 @api_bp.route("/meal-plan/reroll", methods=["POST"])
 def reroll_single_recipe():
-    """Rerolls a single dish in the active meal plan."""
+    """Rerolls a single dish in the active meal plan (supports ephemeral Guest Mode)."""
     payload = request.get_json() or {}
     target_index = int(payload.get("targetIndex", 0))
     existing_recipes = payload.get("existingRecipes", []) or []
@@ -356,18 +500,16 @@ def reroll_single_recipe():
         "db": db
     })
 
+
 @api_bp.route("/meal-plan/active", methods=["PUT"])
 def save_active_meal_plan():
-    """Saves reordered or edited recipes array in active plan."""
+    """Saves reordered or edited recipes array in active plan (authenticated users only)."""
+    creds = require_auth()
     payload = request.get_json() or {}
     recipes_list = payload.get("recipes", [])
     if not isinstance(recipes_list, list):
         raise AppError("Invalid recipes list format.")
 
-    if not is_authenticated():
-        return jsonify({"success": True, "db": get_default_db()})
-
-    creds = get_user_credentials()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
@@ -395,6 +537,7 @@ def save_active_meal_plan():
 
     storage.save_db(db)
     return jsonify({"success": True, "db": db})
+
 
 @api_bp.route("/meal-plan/approve", methods=["POST"])
 def approve_meal_plan():
@@ -433,6 +576,7 @@ def approve_meal_plan():
     storage.save_db(db)
     return jsonify({"success": True, "db": db})
 
+
 @api_bp.route("/recipes/create-doc", methods=["POST"])
 def create_doc_endpoint():
     """Generates an on-demand Google Doc for a recipe in the user's Drive."""
@@ -461,19 +605,11 @@ def create_doc_endpoint():
     storage.save_db(db)
     return jsonify(doc_result)
 
+
 @api_bp.route("/recipes/history", methods=["GET"])
 def get_recipe_history():
-    """Retrieves up to 50 scheduled recipes and 50 top-rated favorites."""
-    if not is_authenticated():
-        return jsonify({
-            "success": True,
-            "history": [],
-            "favorites": [],
-            "ratings": {},
-            "library": {}
-        })
-
-    creds = get_user_credentials()
+    """Retrieves up to 50 scheduled recipes and 50 top-rated favorites (authenticated users only)."""
+    creds = require_auth()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
@@ -523,9 +659,11 @@ def get_recipe_history():
         "library": library
     })
 
+
 @api_bp.route("/recipes/favorite", methods=["POST"])
 def toggle_favorite():
-    """Toggles bookmark status and caches structured recipe in library."""
+    """Toggles bookmark status and caches structured recipe in library (authenticated users only)."""
+    creds = require_auth()
     payload = request.get_json() or {}
     recipe_name = str(payload.get("recipeName", "")).strip()
     if not recipe_name:
@@ -533,7 +671,6 @@ def toggle_favorite():
     is_favorite = bool(payload.get("isFavorite", False))
     recipe_obj = payload.get("recipeObj")
 
-    creds = get_user_credentials()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
@@ -571,9 +708,11 @@ def toggle_favorite():
         "recipeLibrary": db["recipeLibrary"]
     })
 
+
 @api_bp.route("/recipes/rating", methods=["POST"])
 def set_rating():
-    """Sets numeric star rating (0-5) for a recipe."""
+    """Sets numeric star rating (0-5) for a recipe (authenticated users only)."""
+    creds = require_auth()
     payload = request.get_json() or {}
     recipe_name = str(payload.get("recipeName", "")).strip()
     if not recipe_name:
@@ -584,7 +723,6 @@ def set_rating():
         rating = 0
     is_favorite = rating > 0
 
-    creds = get_user_credentials()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
@@ -606,14 +744,15 @@ def set_rating():
         "recipeRatings": db["recipeRatings"]
     })
 
+
 @api_bp.route("/shopping/sync", methods=["POST"])
 def sync_shopping_checklist():
-    """Synchronizes in-store shopping checklist items and custom additions."""
+    """Synchronizes in-store shopping checklist items and custom additions (authenticated users only)."""
+    creds = require_auth()
     payload = request.get_json() or {}
     checked_items = payload.get("checkedItems", [])
     custom_items = payload.get("customItems", [])
 
-    creds = get_user_credentials()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
@@ -633,9 +772,11 @@ def sync_shopping_checklist():
         "customCount": len(custom_items)
     })
 
+
 @api_bp.route("/recipes", methods=["DELETE"])
 def delete_recipes():
     """Deletes one or more recipes from history, purging DB records and trashing associated Google Docs."""
+    creds = require_auth()
     payload = request.get_json() or {}
     recipe_names = payload.get("recipeNames", [])
     if isinstance(recipe_names, str):
@@ -643,7 +784,6 @@ def delete_recipes():
     if not isinstance(recipe_names, list) or not recipe_names:
         raise AppError("At least one recipe name must be provided for deletion.")
 
-    creds = get_user_credentials()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
@@ -663,9 +803,11 @@ def delete_recipes():
         "db": db
     })
 
+
 @api_bp.route("/recipes/import/interpret", methods=["POST"])
 def interpret_imported_recipe():
-    """Uses Gemini AI to interpret and structure raw recipe text/notes into standardized format."""
+    """Uses AI to interpret and structure raw recipe text/notes into standardized format (authenticated users only)."""
+    require_auth()
     payload = request.get_json() or {}
     title = str(payload.get("title", "")).strip()
     raw_text = str(payload.get("rawText", "")).strip()
@@ -688,9 +830,11 @@ def interpret_imported_recipe():
         "recipe": recipe
     })
 
+
 @api_bp.route("/recipes/import/save", methods=["POST"])
 def save_imported_recipe():
-    """Persists an interpreted recipe into the user's Recipe Library with today's date."""
+    """Persists an interpreted recipe into the user's Recipe Library with today's date (authenticated users only)."""
+    creds = require_auth()
     payload = request.get_json() or {}
     recipe = payload.get("recipe")
     if not recipe or not isinstance(recipe, dict) or not recipe.get("name"):
@@ -699,7 +843,6 @@ def save_imported_recipe():
     is_favorite = bool(payload.get("isFavorite", False))
     recipe_name = str(recipe["name"]).strip()
 
-    creds = get_user_credentials()
     storage = get_storage_provider(creds)
     db = storage.load_db()
 
@@ -747,4 +890,3 @@ def save_imported_recipe():
         "isFavorite": is_favorite,
         "db": db
     })
-

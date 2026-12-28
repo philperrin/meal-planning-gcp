@@ -27,16 +27,16 @@ def test_index_route_unauthenticated(client):
 
     # Unauthenticated info panel elements should be present
     assert "Google Sign In" in html
-    assert "Send Recipe Events to Your Calendar" in html
-    assert "View Your Personal Recipe History" in html
-    assert "will not save this plan or add events to your Google Calendar" in html
-
+    assert "Send Recipes to Your Calendar" in html
+    assert "View Your Recipe History" in html
+    assert "won't save this plan or add" in html
 
     # Verify version identifiers rendered in index HTML
     assert Config.APP_VERSION in html
     assert f"Schema v{Config.SCHEMA_VERSION}" in html
     assert f'appVersion: "{Config.APP_VERSION}"' in html
     assert f'schemaVersion: {Config.SCHEMA_VERSION}' in html
+    assert "mailto:phil@milehighdataviz.com?subject=" in html
 
 
 def test_index_route_authenticated(auth_client):
@@ -135,12 +135,9 @@ def test_unauthenticated_meal_plan_generation(client, sample_recipes):
         # Recipe library should not contain unauthenticated recipes
         assert data["db"].get("recipeLibrary") == {}
 
-        # Verify history is empty
+        # Verify history requires authentication (401)
         hist_resp = client.get("/api/recipes/history")
-        assert hist_resp.status_code == 200
-        hist_data = hist_resp.get_json()
-        assert len(hist_data["history"]) == 0
-        assert len(hist_data["favorites"]) == 0
+        assert hist_resp.status_code == 401
 
 def test_authenticated_meal_plan_generation(auth_client, sample_recipes):
     """
@@ -198,18 +195,20 @@ def test_api_skip_welcome_fast_toggle(auth_client):
     data_resp = auth_client.get("/api/data")
     assert data_resp.get_json()["db"]["preferences"]["skipWelcomePage"] is True
 
-def test_api_personal_key_override_lifecycle(client):
+def test_api_personal_key_override_lifecycle(auth_client):
     # Save personal key
-    save_resp = client.post("/api/settings/api-key", json={"apiKey": "AIzaSyPersonal12345"})
+    save_resp = auth_client.post("/api/settings/api-key", json={"apiKey": "AIzaSyPersonal12345"})
     assert save_resp.status_code == 200
     assert save_resp.get_json()["apiKeyStatus"]["activeKeyType"] == "personal"
     assert save_resp.get_json()["apiKeyStatus"]["hasPersonalKey"] is True
+    assert save_resp.get_json()["aiConfig"]["keyLast4"] == "2345"
 
     # Delete personal key
-    del_resp = client.delete("/api/settings/api-key")
+    del_resp = auth_client.delete("/api/settings/api-key")
     assert del_resp.status_code == 200
     assert del_resp.get_json()["apiKeyStatus"]["activeKeyType"] == "shared"
     assert del_resp.get_json()["apiKeyStatus"]["hasPersonalKey"] is False
+    assert del_resp.get_json()["aiConfig"]["keyLast4"] is None
 
 def test_api_toggle_favorite_and_rating(auth_client, sample_recipes):
     recipe = sample_recipes[0]
@@ -246,7 +245,7 @@ def test_api_delete_recipes(auth_client, sample_recipes):
     assert recipe["name"] not in del_data["db"]["recipeLibrary"]
     assert recipe["name"] not in del_data["db"]["recipeRatings"]
 
-def test_api_interpret_imported_recipe(client):
+def test_api_interpret_imported_recipe(auth_client):
     mock_interpreted = {
         "name": "Quick Lemon Garlic Salmon",
         "description": "Zesty salmon seared in butter and garlic.",
@@ -260,7 +259,7 @@ def test_api_interpret_imported_recipe(client):
     }
 
     with patch("routes.api.interpret_imported_recipe_ai", return_value=mock_interpreted):
-        resp = client.post("/api/recipes/import/interpret", json={
+        resp = auth_client.post("/api/recipes/import/interpret", json={
             "title": "Quick Lemon Garlic Salmon",
             "rawText": "Salmon fillets with garlic, butter and lemon juice."
         })

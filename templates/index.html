@@ -426,7 +426,7 @@
               can
               supply your own personal key from Google AI Studio for dedicated rate limits.
             </div>
-            <input type="text" id="api-key-input" placeholder="Paste personal AIzaSy... key to override">
+            <input type="password" id="api-key-input" placeholder="Paste personal AIzaSy... key to override" autocomplete="off">
           </div>
 
           <div style="display: flex; gap: 12px; margin-top: 24px; flex-wrap: wrap;">
@@ -566,7 +566,7 @@
             The Meal Planning Assistant was developed by Phil at
             <a href="https://milehighdataviz.com" target="_blank">Mile High Data Viz</a>.<br>
             For questions or feedback, contact Phil at <a
-              href="mailto:phil@milehighdataviz.com&subject=Meal%20Planning%20Assistant%20Feedback">phil@milehighdataviz.com</a>.
+              href="mailto:phil@milehighdataviz.com?subject=Meal%20Planning%20Assistant%20Feedback">phil@milehighdataviz.com</a>.
           </p>
           <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 12px;">For feedback
             on this application, you may complete a quick survey <a href="https://forms.gle/WGb3L25Unp8pWSRk6"
@@ -752,8 +752,10 @@ Instructions:
   <script>
     window.APP_CONFIG = {
       authenticated: {{ 'true' if (authenticated and user) else 'false' }},
-    appVersion: "{{ app_version }}",
-      schemaVersion: { { schema_version } }
+      appEnv: "{{ app_env }}",
+      appVersion: "{{ app_version }}",
+      schemaVersion: {{ schema_version }},
+      devMockAuthEnabled: {{ 'true' if dev_mock_auth_enabled else 'false' }}
     };
   </script>
   <!-- Include Client-Side JS -->
